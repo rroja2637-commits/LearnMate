@@ -6,9 +6,11 @@
     <meta name="theme-color" content="#f5f7fb">
     <meta name="description" content="LearnMate is an AI-powered, inclusive and adaptive learning companion. Every learner is different — LearnMate adapts to the learner, not the other way around.">
     <title>LearnMate — learning that adapts to you</title>
-    <link rel="stylesheet" href="./styles.css?v=20261205-2">
-    <link rel="stylesheet" href="./landing.css?v=20261205-2">
-    <script src="./app.js?v=20261205-2" defer></script>
+    <link rel="stylesheet" href="./styles.css">
+    <link rel="stylesheet" href="./teacher.css">
+    <link rel="stylesheet" href="./landing.css">
+    <script src="./app.js" defer></script>
+    <script src="./teacher.js" defer></script>
     <script src="./landing.js" defer></script>
   </head>
   <body id="top">
@@ -69,6 +71,16 @@
         <button class="nav-link" data-screen="tutor" type="button">Tutor</button>
         <button class="nav-link" data-screen="analytics" type="button">Insights</button>
         <button class="nav-link" data-screen="classrooms" type="button">Classrooms</button>
+        <button class="nav-link" data-screen="accessibility" type="button">Preferences</button>
+      </nav>
+      <nav id="teacher-navigation" class="app-navigation" aria-label="Teacher workspace" hidden>
+        <button class="nav-link active" data-screen="teacher-overview" type="button">Overview</button>
+        <button class="nav-link" data-screen="teacher-classrooms" type="button">My Classrooms</button>
+        <button class="nav-link" data-screen="teacher-materials" type="button">Study Materials</button>
+        <button class="nav-link" data-screen="teacher-quizzes" type="button">AI Quiz Management</button>
+        <button class="nav-link" data-screen="teacher-performance" type="button">Student Performance</button>
+        <button class="nav-link" data-screen="teacher-analytics" type="button">Learning Analytics</button>
+        <button class="nav-link" data-screen="teacher-alerts" type="button">Student Alerts <span id="teacher-alerts-badge" class="teacher-nav-badge" hidden>0</span></button>
         <button class="nav-link" data-screen="accessibility" type="button">Preferences</button>
       </nav>
       <small id="header-ai-status" aria-live="polite">Checking AI status…</small>
@@ -817,7 +829,7 @@
           <fieldset class="preference-group"><legend>Output methods</legend>
             <label class="preference-check"><input type="checkbox" name="onboarding_output_modes" value="written" checked> <span><b>Written explanations</b><small>Keep text visible.</small></span></label>
             <label class="preference-check"><input type="checkbox" name="onboarding_output_modes" value="captions" checked> <span><b>Readable captions</b><small>On-screen transcript.</small></span></label>
-            <label class="preference-check"><input type="checkbox" name="onboarding_output_modes" value="speech"> <span><b>Spoken playback</b><small>Hear learning text with an available browser or device voice.</small></span></label>
+            <label class="preference-check"><input type="checkbox" name="onboarding_output_modes" value="speech"> <span><b>Spoken playback</b><small>Optional browser voice.</small></span></label>
           </fieldset>
         </div>
         <div class="preference-columns">
@@ -952,6 +964,17 @@
               <div id="classroom-resource-list" class="stack-list"></div>
               <h3>Assignments</h3>
               <div id="classroom-assignment-list" class="stack-list"></div>
+              <div id="student-classroom-quizzes" class="student-quiz-section" hidden>
+                <div class="surface-heading compact">
+                  <div>
+                    <span class="eyebrow">PUBLISHED ASSESSMENTS</span>
+                    <h3>Classroom Quizzes</h3>
+                  </div>
+                </div>
+                <div id="student-quiz-message" class="form-message" role="status" hidden></div>
+                <div id="student-quiz-list" class="stack-list"></div>
+                <div id="student-quiz-runner" hidden></div>
+              </div>
             </section>
           </section>
 
@@ -1025,7 +1048,7 @@
                 </form>
               </div>
             </section>
-            <section class="surface-card tutor-card"><div id="tutor-thread" class="tutor-thread" aria-live="polite"><div class="empty-state"><span class="empty-icon">✦</span><p>Choose general questions or a topic and start a conversation.</p></div></div><form id="tutor-form" class="tutor-form"><label class="sr-only" for="tutor-input">Ask your study companion</label><textarea id="tutor-input" rows="2" maxlength="8000" placeholder="Ask a question about this topic…" required></textarea><div class="tutor-submit-actions"><button id="tutor-mic" class="button button-secondary" type="button" aria-pressed="false" data-dictation-button aria-label="Dictate your question">Dictate</button><button class="button button-primary" type="submit">Send <span aria-hidden="true">↑</span></button></div></form><p id="voice-input-status" class="help-text dictation-status" role="status" aria-live="polite" data-dictation-status>Voice dictation is optional. Your browser may process voice input online; LearnMate does not store raw audio.</p><p id="speech-status" class="help-text" role="status" hidden></p><p class="help-text">When uploaded notes are absent or do not cover a question, the tutor may use general knowledge and will identify that basis. AI explanations can still be wrong; check important details.</p></section>
+            <section class="surface-card tutor-card"><div id="tutor-thread" class="tutor-thread" aria-live="polite"><div class="empty-state"><span class="empty-icon">✦</span><p>Choose general questions or a topic and start a conversation.</p></div></div><form id="tutor-form" class="tutor-form"><label class="sr-only" for="tutor-input">Ask your study companion</label><textarea id="tutor-input" rows="2" maxlength="8000" placeholder="Ask a question about this topic…" required></textarea><div class="tutor-submit-actions"><button id="tutor-mic" class="button button-secondary" type="button" aria-pressed="false">Dictate</button><button class="button button-primary" type="submit">Send <span aria-hidden="true">↑</span></button></div></form><p id="voice-input-status" class="help-text" role="status">Voice dictation is optional. Your browser may process voice input online; LearnMate does not store raw audio.</p><p id="speech-status" class="help-text" role="status" hidden></p><p class="help-text">When uploaded notes are absent or do not cover a question, the tutor may use general knowledge and will identify that basis. AI explanations can still be wrong; check important details.</p></section>
           </section>
 
           <section class="page-panel" data-panel="analytics" hidden>
@@ -1054,7 +1077,7 @@
                 <fieldset class="preference-group"><legend>Preferred output methods</legend>
                   <label class="preference-check"><input type="checkbox" name="output_modes" value="written"> <span><b>Written explanations</b><small>Text stays available in the conversation.</small></span></label>
                   <label class="preference-check"><input type="checkbox" name="output_modes" value="captions"> <span><b>Readable transcript / captions</b><small>Conversation text remains on screen.</small></span></label>
-                  <label class="preference-check"><input type="checkbox" name="output_modes" value="speech"> <span><b>Spoken playback</b><small>Adds Listen controls for tutor replies, practice content and classroom learning text.</small></span></label>
+                  <label class="preference-check"><input type="checkbox" name="output_modes" value="speech"> <span><b>Spoken playback</b><small>Uses an available browser voice when you select Listen.</small></span></label>
                   <p class="help-text">Sign-language output, generated visual lessons, and a live avatar are not available.</p>
                 </fieldset>
               </div>
@@ -1086,6 +1109,477 @@
               <div class="info-banner">Language and voice availability varies by model, browser, device, and installed voices. AI responses in these languages have not all been verified. Voice dictation may be processed by your browser provider; LearnMate does not store raw audio. Spoken playback may use browser or device voice services. No external service receives your saved preferences from LearnMate.</div>
               <button class="button button-primary" type="submit">Save preferences</button>
             </form>
+          </section>
+
+          <!-- ==================== TEACHER WORKSPACE PANELS ==================== -->
+          <section class="page-panel" data-panel="teacher-overview" hidden>
+            <div class="page-heading">
+              <div>
+                <span class="eyebrow">TEACHER DASHBOARD</span>
+                <h1>Teaching Overview</h1>
+                <p>Monitor your classrooms, published quizzes, student progress, and active support alerts from live database records.</p>
+              </div>
+              <div class="teacher-actions-row">
+                <button class="button button-secondary" data-screen="teacher-materials" type="button">Upload material</button>
+                <button class="button button-primary" data-screen="teacher-quizzes" type="button">Generate AI quiz</button>
+              </div>
+            </div>
+            <div id="teacher-overview-ai-banner" class="info-banner ai-banner" role="status"></div>
+            <div id="teacher-overview-message" class="form-message" role="status" hidden></div>
+            <div class="teacher-metric-grid">
+              <article class="metric-card"><span>CLASSROOMS</span><b id="t-metric-classrooms">—</b><small>Active classrooms</small></article>
+              <article class="metric-card"><span>STUDENTS</span><b id="t-metric-students">—</b><small>Enrolled learners</small></article>
+              <article class="metric-card"><span>STUDY MATERIALS</span><b id="t-metric-materials">—</b><small>Classroom files &amp; notes</small></article>
+              <article class="metric-card"><span>PUBLISHED QUIZZES</span><b id="t-metric-quizzes">—</b><small id="t-metric-quizzes-sub">Across classrooms</small></article>
+              <article class="metric-card"><span>CLASS AVERAGE</span><b id="t-metric-average">—</b><small id="t-metric-attempts-sub">Quiz attempts</small></article>
+              <article class="metric-card"><span>OPEN ALERTS</span><b id="t-metric-alerts">—</b><small>Students needing support</small></article>
+            </div>
+            <section class="surface-card">
+              <div class="surface-heading">
+                <div><span class="eyebrow">CLASSROOM SNAPSHOT</span><h2>My Classrooms</h2></div>
+                <button class="link-button" data-screen="teacher-classrooms" type="button">Manage classrooms →</button>
+              </div>
+              <div id="t-overview-classrooms" class="stack-list"></div>
+            </section>
+            <div class="teacher-split-grid">
+              <section class="surface-card">
+                <div class="surface-heading">
+                  <div><span class="eyebrow">ASSESSMENTS</span><h2>Recent Quizzes</h2></div>
+                  <button class="link-button" data-screen="teacher-quizzes" type="button">AI Quiz Management →</button>
+                </div>
+                <div id="t-overview-quizzes" class="stack-list"></div>
+              </section>
+              <section class="surface-card">
+                <div class="surface-heading">
+                  <div><span class="eyebrow">EARLY INTERVENTION</span><h2>Active Student Alerts</h2></div>
+                  <button class="link-button" data-screen="teacher-alerts" type="button">All alerts →</button>
+                </div>
+                <div id="t-overview-alerts" class="stack-list"></div>
+              </section>
+            </div>
+          </section>
+
+          <section class="page-panel" data-panel="teacher-classrooms" hidden>
+            <div class="page-heading">
+              <div>
+                <span class="eyebrow">CLASSROOM MANAGEMENT</span>
+                <h1>My Classrooms</h1>
+                <p>Create classrooms, share invitation codes, inspect enrolled students, and track classroom statistics.</p>
+              </div>
+            </div>
+            <div id="t-classroom-message" class="form-message" role="status" hidden></div>
+            <section class="surface-card">
+              <div class="surface-heading"><div><span class="eyebrow">NEW CLASSROOM</span><h2>Create a classroom</h2></div></div>
+              <form id="t-create-classroom-form">
+                <div class="teacher-form-grid">
+                  <label class="teacher-field">Classroom name
+                    <input id="t-cc-name" name="name" required maxlength="120" placeholder="e.g. Physics 101 · Section A">
+                  </label>
+                  <label class="teacher-field">Subject
+                    <input id="t-cc-subject" name="subject" maxlength="120" placeholder="e.g. Physics">
+                  </label>
+                  <label class="teacher-field">Description
+                    <input id="t-cc-desc" name="description" maxlength="2000" placeholder="Brief course description">
+                  </label>
+                </div>
+                <button class="button button-primary" type="submit">Create classroom &amp; generate code</button>
+              </form>
+            </section>
+
+            <div class="teacher-two-col" style="margin-top: 14px;">
+              <section class="surface-card">
+                <div class="surface-heading"><div><span class="eyebrow">YOUR ROSTER</span><h2>Classrooms</h2></div></div>
+                <div id="t-classroom-list" class="stack-list"></div>
+              </section>
+              <section class="surface-card" id="t-classroom-detail" hidden>
+                <div class="surface-heading">
+                  <div>
+                    <span class="eyebrow">SELECTED CLASSROOM</span>
+                    <h2 id="t-cd-title">Classroom</h2>
+                    <p id="t-cd-subtitle"></p>
+                  </div>
+                  <button id="t-cd-delete-btn" class="button button-danger-quiet" type="button">Archive classroom</button>
+                </div>
+                <div class="teacher-code-box">
+                  <div>
+                    <span class="eyebrow">INVITATION CODE FOR STUDENTS</span>
+                    <div id="t-cd-code" class="teacher-code-value">—</div>
+                  </div>
+                  <div class="teacher-actions-row">
+                    <button id="t-cd-copy-code" class="button button-secondary button-small" type="button">Copy code</button>
+                    <button id="t-cd-rotate-code" class="button button-secondary button-small" type="button">New code</button>
+                  </div>
+                </div>
+                <div id="t-cd-stats" class="teacher-trend-row"></div>
+                <form id="t-edit-classroom-form" style="margin-bottom: 16px;">
+                  <div class="teacher-form-grid">
+                    <label class="teacher-field">Classroom name
+                      <input name="name" required maxlength="120">
+                    </label>
+                    <label class="teacher-field">Subject
+                      <input name="subject" maxlength="120">
+                    </label>
+                    <label class="teacher-field">Description
+                      <input name="description" maxlength="2000">
+                    </label>
+                  </div>
+                  <button class="button button-secondary button-small" type="submit">Save classroom details</button>
+                </form>
+
+                <div class="teacher-subtabs">
+                  <button class="teacher-subtab active" type="button" data-tc-tab="students">Enrolled Students</button>
+                  <button class="teacher-subtab" type="button" data-tc-tab="assignments">Assignments &amp; Submissions</button>
+                </div>
+                <div id="t-cd-students-panel">
+                  <div id="t-cd-students-list"></div>
+                </div>
+                <div id="t-cd-assignments-panel" hidden>
+                  <form id="t-cd-assignment-form" style="margin-bottom: 14px;">
+                    <div class="teacher-form-grid">
+                      <label class="teacher-field">Assignment title
+                        <input name="title" required maxlength="160" placeholder="Assignment title">
+                      </label>
+                      <label class="teacher-field">Due date (optional)
+                        <input name="due_at" type="datetime-local">
+                      </label>
+                    </div>
+                    <label class="teacher-field" style="margin-bottom: 8px;">Instructions
+                      <textarea name="description" rows="2" maxlength="10000" placeholder="Assignment instructions" required></textarea>
+                    </label>
+                    <button class="button button-primary button-small" type="submit">Create assignment</button>
+                  </form>
+                  <div id="t-cd-assignments-list" class="stack-list"></div>
+                </div>
+              </section>
+              <section class="surface-card detail-placeholder" id="t-classroom-placeholder">
+                <span class="empty-icon">▤</span>
+                <h2>Select a classroom</h2>
+                <p>Choose a classroom on the left to copy its invitation code, manage students, and review statistics.</p>
+              </section>
+            </div>
+          </section>
+
+          <section class="page-panel" data-panel="teacher-materials" hidden>
+            <div class="page-heading">
+              <div>
+                <span class="eyebrow">CLASSROOM RESOURCES</span>
+                <h1>Study Materials</h1>
+                <p>Upload PDF, DOCX, TXT, Markdown, or supported image files into a classroom. Extracted content powers AI quizzes and classroom tutoring.</p>
+              </div>
+            </div>
+            <div id="t-materials-message" class="form-message" role="status" hidden></div>
+            <section class="surface-card">
+              <div class="teacher-form-grid">
+                <label class="teacher-field">Select classroom
+                  <select id="t-mat-classroom"></select>
+                </label>
+              </div>
+              <div class="teacher-split-grid">
+                <form id="t-upload-material-form" class="upload-form">
+                  <h3>Upload study file</h3>
+                  <label class="file-picker">Choose PDF, DOCX, TXT, MD, JPEG, PNG, or WEBP
+                    <input id="t-mat-file" name="file" type="file" accept=".pdf,.docx,.txt,.md,.jpg,.jpeg,.png,.webp" required>
+                    <span id="t-mat-file-name">Up to 20 MB · Text extracted automatically</span>
+                  </label>
+                  <label class="teacher-field">Material title (optional)
+                    <input name="title" maxlength="160" placeholder="Defaults to file name">
+                  </label>
+                  <label class="resource-consent">
+                    <input id="t-mat-consent" type="checkbox">
+                    I consent to Gemini processing images or scanned PDFs if remote text extraction is required.
+                  </label>
+                  <button class="button button-primary" type="submit">Upload &amp; extract text</button>
+                </form>
+                <form id="t-text-material-form" class="upload-form">
+                  <h3>Or add text study notes</h3>
+                  <label class="teacher-field">Title
+                    <input name="title" required maxlength="160" placeholder="e.g. Chapter 3 Summary">
+                  </label>
+                  <label class="teacher-field">Study notes content
+                    <textarea name="content" rows="6" maxlength="50000" required placeholder="Paste lecture notes, definitions, or reading passages…"></textarea>
+                  </label>
+                  <button class="button button-secondary" type="submit">Save text notes</button>
+                </form>
+              </div>
+            </section>
+            <section class="surface-card" style="margin-top: 14px;">
+              <div class="surface-heading">
+                <div><span class="eyebrow">UPLOADED FILES &amp; NOTES</span><h2>Classroom materials</h2></div>
+              </div>
+              <div id="t-materials-list"></div>
+              <div id="t-material-preview" class="teacher-preview-box" hidden>
+                <div class="surface-heading compact">
+                  <div>
+                    <span class="eyebrow">EXTRACTED CONTENT PREVIEW</span>
+                    <h3 id="t-preview-title"></h3>
+                  </div>
+                  <div class="teacher-actions-row">
+                    <a id="t-preview-download" class="button button-secondary button-small" href="#" target="_blank" rel="noopener">Download file</a>
+                    <button id="t-preview-close" class="button button-secondary button-small" type="button">Close</button>
+                  </div>
+                </div>
+                <pre id="t-preview-text" class="teacher-preview-text"></pre>
+              </div>
+            </section>
+          </section>
+
+          <section class="page-panel" data-panel="teacher-quizzes" hidden>
+            <div class="page-heading">
+              <div>
+                <span class="eyebrow">AI DAILY QUIZ GENERATOR</span>
+                <h1>AI Quiz Management</h1>
+                <p>Generate quizzes grounded in your uploaded classroom materials, review and edit every question, then publish to students.</p>
+              </div>
+            </div>
+            <div id="t-quiz-ai-state" class="info-banner ai-banner" role="status"></div>
+            <div id="t-quiz-message" class="form-message" role="status" hidden></div>
+
+            <section class="surface-card">
+              <div class="surface-heading"><div><span class="eyebrow">STEP 1 · CONFIGURE &amp; GENERATE</span><h2>Generate AI Quiz from Study Materials</h2></div></div>
+              <form id="t-generate-quiz-form">
+                <div class="teacher-form-grid">
+                  <label class="teacher-field">Classroom
+                    <select id="t-qg-classroom" name="classroom_id" required></select>
+                  </label>
+                  <label class="teacher-field">Topic or chapter
+                    <input id="t-qg-topic" name="topic" required maxlength="160" placeholder="e.g. Newton's Laws of Motion">
+                  </label>
+                  <label class="teacher-field">Quiz title (optional)
+                    <input id="t-qg-title" name="title" maxlength="160" placeholder="e.g. Daily Check: Forces">
+                  </label>
+                  <label class="teacher-field">Quiz schedule type
+                    <select id="t-qg-type" name="quiz_type">
+                      <option value="daily">Daily Quiz</option>
+                      <option value="weekly">Weekly Quiz</option>
+                      <option value="chapter">Chapter Quiz</option>
+                      <option value="custom">Custom Quiz</option>
+                    </select>
+                  </label>
+                  <label class="teacher-field">Number of questions
+                    <input id="t-qg-count" name="num_questions" type="number" min="1" max="25" value="5" required>
+                  </label>
+                  <label class="teacher-field">Difficulty
+                    <select id="t-qg-difficulty" name="difficulty">
+                      <option value="easy">Easy</option>
+                      <option value="medium" selected>Medium</option>
+                      <option value="hard">Hard</option>
+                    </select>
+                  </label>
+                  <label class="teacher-field">Question format
+                    <select id="t-qg-format" name="question_format">
+                      <option value="mcq">Multiple Choice (MCQ)</option>
+                      <option value="short_answer">Short Answer</option>
+                      <option value="descriptive">Descriptive</option>
+                      <option value="long_answer">Long Answer</option>
+                      <option value="problem_solving">Problem Solving</option>
+                      <option value="mixed">Mixed Formats</option>
+                    </select>
+                  </label>
+                  <label class="teacher-field">Passing mark <span id="t-qg-passing-hint" class="label-hint">4/5 (80%)</span>
+                    <input id="t-qg-passing" name="passing_mark" type="number" min="1" max="25" value="4" required>
+                  </label>
+                </div>
+                <div class="teacher-field" style="margin-bottom: 12px;">
+                  <span>Select classroom study materials to ground this quiz</span>
+                  <div id="t-qg-materials" class="teacher-material-picker"></div>
+                </div>
+                <button id="t-qg-submit" class="button button-primary" type="submit">Generate quiz draft with AI</button>
+              </form>
+            </section>
+
+            <div class="teacher-two-col" style="margin-top: 14px;">
+              <section class="surface-card">
+                <div class="surface-heading">
+                  <div><span class="eyebrow">QUIZ LIBRARY</span><h2>Your Quizzes</h2></div>
+                </div>
+                <div class="teacher-form-grid">
+                  <label class="teacher-field">Filter classroom
+                    <select id="t-ql-filter-classroom"><option value="">All classrooms</option></select>
+                  </label>
+                  <label class="teacher-field">Filter status
+                    <select id="t-ql-filter-status">
+                      <option value="">All statuses</option>
+                      <option value="draft">Draft</option>
+                      <option value="published">Published</option>
+                      <option value="closed">Closed</option>
+                    </select>
+                  </label>
+                </div>
+                <div id="t-quiz-list" class="stack-list"></div>
+              </section>
+
+              <section class="surface-card" id="t-quiz-editor" hidden>
+                <div class="surface-heading">
+                  <div>
+                    <span class="eyebrow" id="t-qe-eyebrow">QUIZ DRAFT EDITOR</span>
+                    <h2 id="t-qe-heading">Review &amp; Edit Quiz</h2>
+                  </div>
+                  <div class="teacher-actions-row">
+                    <button id="t-qe-publish-btn" class="button button-primary button-small" type="button">Publish quiz</button>
+                    <button id="t-qe-close-btn" class="button button-secondary button-small" type="button">Close quiz</button>
+                    <button id="t-qe-delete-btn" class="button button-danger-quiet" type="button">Delete</button>
+                  </div>
+                </div>
+                <div id="t-qe-note" class="info-banner" hidden></div>
+                <form id="t-qe-settings-form" style="margin-bottom: 16px;">
+                  <div class="teacher-form-grid">
+                    <label class="teacher-field">Quiz title <input name="title" required maxlength="160"></label>
+                    <label class="teacher-field">Topic <input name="topic" required maxlength="160"></label>
+                    <label class="teacher-field">Difficulty
+                      <select name="difficulty">
+                        <option value="easy">Easy</option>
+                        <option value="medium">Medium</option>
+                        <option value="hard">Hard</option>
+                      </select>
+                    </label>
+                    <label class="teacher-field">Passing mark <input name="passing_mark" type="number" min="1" max="50" required></label>
+                  </div>
+                  <button class="button button-secondary button-small" type="submit">Save draft settings</button>
+                </form>
+
+                <div class="surface-heading compact">
+                  <div><span class="eyebrow">QUESTIONS &amp; ANSWER KEYS</span><h3>Edit questions before publishing</h3></div>
+                </div>
+                <div id="t-qe-questions" class="stack-list"></div>
+
+                <form id="t-qe-add-question-form" class="teacher-question-card" style="margin-top: 14px;">
+                  <b>Add a question manually</b>
+                  <div class="teacher-form-grid">
+                    <label class="teacher-field">Question type
+                      <select id="t-add-q-type" name="question_type">
+                        <option value="mcq">MCQ</option>
+                        <option value="short_answer">Short answer</option>
+                        <option value="descriptive">Descriptive</option>
+                        <option value="problem_solving">Problem solving</option>
+                      </select>
+                    </label>
+                    <label class="teacher-field">Concept tag
+                      <input name="concept" maxlength="120" placeholder="e.g. Force &amp; Acceleration">
+                    </label>
+                  </div>
+                  <label class="teacher-field">Question text
+                    <textarea name="question_text" rows="2" required maxlength="4000" placeholder="Enter question…"></textarea>
+                  </label>
+                  <div id="t-add-q-options-wrap" class="teacher-options-grid">
+                    <label class="teacher-field">Option A <input name="opt_a" placeholder="Option A"></label>
+                    <label class="teacher-field">Option B <input name="opt_b" placeholder="Option B"></label>
+                    <label class="teacher-field">Option C <input name="opt_c" placeholder="Option C"></label>
+                    <label class="teacher-field">Option D <input name="opt_d" placeholder="Option D"></label>
+                  </div>
+                  <label class="teacher-field">Correct answer / answer key
+                    <input name="correct_answer" required maxlength="6000" placeholder="Exact option text for MCQ, or expected answer">
+                  </label>
+                  <label class="teacher-field">Explanation
+                    <textarea name="explanation" rows="2" maxlength="6000" placeholder="Why this answer is correct…"></textarea>
+                  </label>
+                  <button class="button button-secondary button-small" type="submit">Add question to quiz</button>
+                </form>
+
+                <div id="t-qe-attempts-wrap" style="margin-top: 16px;" hidden>
+                  <h3>Student Submissions</h3>
+                  <div id="t-qe-attempts-list"></div>
+                </div>
+              </section>
+              <section class="surface-card detail-placeholder" id="t-quiz-placeholder">
+                <span class="empty-icon">✦</span>
+                <h2>Select or generate a quiz</h2>
+                <p>Generate a quiz from classroom materials or select an existing draft/published quiz on the left to review, edit questions, and publish.</p>
+              </section>
+            </div>
+          </section>
+
+          <section class="page-panel" data-panel="teacher-performance" hidden>
+            <div class="page-heading">
+              <div>
+                <span class="eyebrow">STUDENT PROGRESS</span>
+                <h1>Student Performance</h1>
+                <p>Track quiz attempts, pass counts, score improvements, remediation sessions, and concept mastery for enrolled students.</p>
+              </div>
+            </div>
+            <div id="t-perf-message" class="form-message" role="status" hidden></div>
+            <section class="surface-card">
+              <div class="teacher-form-grid">
+                <label class="teacher-field">Classroom
+                  <select id="t-perf-classroom"><option value="">All classrooms</option></select>
+                </label>
+                <label class="teacher-field">Search student
+                  <input id="t-perf-search" type="search" placeholder="Filter by student name…">
+                </label>
+              </div>
+              <div id="t-perf-table-container" class="teacher-table-wrap"></div>
+            </section>
+            <section id="t-student-detail" class="surface-card" style="margin-top: 14px;" hidden></section>
+          </section>
+
+          <section class="page-panel" data-panel="teacher-analytics" hidden>
+            <div class="page-heading">
+              <div>
+                <span class="eyebrow">CONCEPT-WISE LEARNING ANALYTICS</span>
+                <h1>Learning Analytics</h1>
+                <p>Identify strong concepts, weak concepts, common misconceptions, and real improvement trends across your classrooms.</p>
+              </div>
+            </div>
+            <div id="t-analytics-message" class="form-message" role="status" hidden></div>
+            <section class="surface-card" style="margin-bottom: 14px;">
+              <div class="teacher-form-grid">
+                <label class="teacher-field">Classroom filter
+                  <select id="t-ana-classroom"><option value="">All classrooms</option></select>
+                </label>
+              </div>
+              <div id="t-ana-summary" class="teacher-trend-row"></div>
+            </section>
+            <div class="teacher-split-grid">
+              <section class="surface-card">
+                <div class="surface-heading"><div><span class="eyebrow">HIGH MASTERY</span><h2>Strong Concepts</h2></div></div>
+                <div id="t-ana-strong"></div>
+              </section>
+              <section class="surface-card">
+                <div class="surface-heading"><div><span class="eyebrow">NEEDS RE-TEACHING</span><h2>Weak Concepts &amp; Struggling Students</h2></div></div>
+                <div id="t-ana-weak"></div>
+              </section>
+            </div>
+            <div class="teacher-split-grid">
+              <section class="surface-card">
+                <div class="surface-heading"><div><span class="eyebrow">MISCONCEPTIONS</span><h2>Frequently Misunderstood Concepts</h2></div></div>
+                <div id="t-ana-misunderstood"></div>
+              </section>
+              <section class="surface-card">
+                <div class="surface-heading"><div><span class="eyebrow">PROGRESSION</span><h2>Improvement Trends</h2></div></div>
+                <div id="t-ana-trends"></div>
+              </section>
+            </div>
+            <section class="surface-card" style="margin-top: 14px;">
+              <div class="surface-heading"><div><span class="eyebrow">ASSESSMENT BREAKDOWN</span><h2>Quiz-wise Performance</h2></div></div>
+              <div id="t-ana-quizzes" class="teacher-table-wrap"></div>
+            </section>
+          </section>
+
+          <section class="page-panel" data-panel="teacher-alerts" hidden>
+            <div class="page-heading">
+              <div>
+                <span class="eyebrow">EARLY INTERVENTION</span>
+                <h1>Student Alerts</h1>
+                <p>Automatic alerts when students repeatedly fail quizzes, struggle with the same concept, fail reassessment, or show minimal improvement.</p>
+              </div>
+            </div>
+            <div id="t-alerts-message" class="form-message" role="status" hidden></div>
+            <section class="surface-card">
+              <div class="teacher-form-grid">
+                <label class="teacher-field">Classroom
+                  <select id="t-alerts-classroom"><option value="">All classrooms</option></select>
+                </label>
+                <label class="teacher-field">Alert status
+                  <select id="t-alerts-status">
+                    <option value="">All alerts</option>
+                    <option value="open" selected>Open</option>
+                    <option value="acknowledged">Acknowledged</option>
+                    <option value="resolved">Resolved</option>
+                  </select>
+                </label>
+              </div>
+              <div id="t-alerts-counts" class="teacher-actions-row" style="margin-bottom: 12px;"></div>
+              <div id="t-alerts-list" class="stack-list"></div>
+            </section>
           </section>
         </div>
       </section>

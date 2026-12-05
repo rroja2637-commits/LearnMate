@@ -58,7 +58,9 @@ window.pickOption = (options, title) => {
   return options[num - 1];
 };
 
-const API_BASE = "";
+const API_BASE = (window.location.port === "8000" || window.location.port === "8001")
+  ? ""
+  : window.location.protocol + "//" + window.location.hostname + ":8000";
 
 async function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
@@ -133,117 +135,31 @@ function speechRecognitionConstructor() {
   return window.SpeechRecognition || window.webkitSpeechRecognition || null;
 }
 
-function voiceInputBlockMessage() {
-  if (window.isSecureContext === false) {
-    return "Voice dictation requires a secure page (HTTPS or localhost). You can type instead.";
-  }
-  if (!speechRecognitionConstructor()) {
-    return "Voice dictation is not supported by this browser. You can type instead.";
-  }
-  if (!state.preferences?.input_modes?.includes("voice")) {
-    return "Enable Voice dictation in Accessibility settings and save to use this control. You can type instead.";
-  }
-  return "";
-}
-
 function updateVoiceInputStatus() {
-  const blocked = voiceInputBlockMessage();
-  document.querySelectorAll("[data-dictation-button]").forEach((button) => {
-    button.disabled = Boolean(blocked);
-  });
-  document.querySelectorAll("[data-dictation-status]").forEach((status) => {
-    if (activeRecognition?.status === status) return;
-    status.textContent = blocked
-      || "Select Dictate to request microphone access. Recognized words stay editable before you submit. Your browser may process audio online; LearnMate does not store raw audio.";
-  });
-}
-
-function addDictationControl(container, input, label) {
-  if (!container || !input) return;
-  const controls = make("div", "dictation-controls");
-  const button = make("button", "button button-secondary button-small", "Dictate");
-  const status = make("p", "help-text dictation-status");
-  button.type = "button";
-  button.dataset.dictationButton = "true";
-  button.setAttribute("aria-pressed", "false");
-  button.setAttribute("aria-label", `Dictate ${label}`);
-  status.dataset.dictationStatus = "true";
-  status.setAttribute("role", "status");
-  status.setAttribute("aria-live", "polite");
-  controls.append(button, status);
-  const fieldLabel = input.closest("label");
-  if (fieldLabel && fieldLabel === container) {
-    fieldLabel.after(controls);
-  } else {
-    input.after(controls);
+  const button = byId("tutor-mic");
+  if (!button) return;
+  const status = byId("voice-input-status");
+  if (!speechRecognitionConstructor()) {
+    button.disabled = true;
+    status.textContent = "Voice dictation is not supported by this browser. You can type instead.";
+    return;
   }
-  button.addEventListener("click", () => startVoiceDictation(button, input, status, label));
-  updateVoiceInputStatus();
-}
-
-function initializeDictationControls(root = document) {
-  const textareas = root.matches?.("textarea") ? [root] : root.querySelectorAll("textarea");
-  textareas.forEach((input) => {
-    if (input.id === "tutor-input" || input.dataset.dictationAttached) return;
-    input.dataset.dictationAttached = "true";
-    const label = input.labels?.[0]?.textContent.trim()
-      || input.getAttribute("aria-label")
-      || input.placeholder
-      || "text";
-    addDictationControl(input.parentElement, input, label);
-  });
-}
-
-function observeDictationFields() {
-  initializeDictationControls();
-  const observer = new MutationObserver((mutations) => {
-    if (activeRecognition && !activeRecognition.input.isConnected) {
-      stopVoiceDictation("Dictation stopped because the form was closed. Your text remains editable.");
-    }
-    mutations.forEach((mutation) => {
-      mutation.addedNodes.forEach((node) => {
-        if (node instanceof Element) initializeDictationControls(node);
-      });
-    });
-  });
-  observer.observe(document.body, { childList: true, subtree: true });
-}
-
-function appendRecognizedText(input, transcript) {
-  const words = transcript.trim();
-  if (!words) return;
-  const separator = input.value && !/\s$/.test(input.value) ? " " : "";
-  input.value = `${input.value}${separator}${words}`;
-  input.setSelectionRange(input.value.length, input.value.length);
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-  input.focus();
-}
-
-function stopVoiceDictation(message = "Dictation stopped. Review or edit your text before submitting.") {
-  const session = activeRecognition;
-  if (!session) return;
-  session.stopMessage = message;
-  if (session.stopping) return;
-  session.stopping = true;
-  try {
-    session.recognition.stop();
-  } catch (error) {
-    if (activeRecognition === session) activeRecognition = null;
-    session.button.textContent = "Dictate";
-    session.button.setAttribute("aria-pressed", "false");
-    session.button.setAttribute("aria-label", `Dictate ${session.label}`);
-    session.button.disabled = Boolean(voiceInputBlockMessage());
-    session.status.textContent = `Could not stop browser dictation: ${error.message}. Your text remains editable.`;
-    if (session.nextStart) startVoiceDictation(...session.nextStart);
+  if (!state.preferences?.input_modes.includes("voice")) {
+    button.disabled = true;
+    status.textContent = "Enable Voice dictation in Accessibility settings and save to use this control.";
+    return;
   }
+  if (!state.ai?.configured) {
+    button.disabled = true;
+    status.textContent = "AI is unavailable, so the study companion cannot accept a question right now.";
+    return;
+  }
+  button.disabled = false;
+  status.textContent = "Click Dictate to start. Review the transcript before sending; your browser may process voice input online.";
 }
 
 function applyCommunicationPreferences(preferences) {
   state.preferences = preferences;
-  if (!preferences.output_modes.includes("speech")) stopSpeech();
-  if (!preferences.input_modes.includes("voice")) {
-    stopVoiceDictation("Voice dictation was turned off in Preferences. Your text remains editable.");
-  }
   const form = byId("preferences-form");
   form.elements.communication_profile.value = preferences.communication_profile;
   form.querySelectorAll('input[name="input_modes"]').forEach((input) => {
@@ -327,121 +243,68 @@ async function saveCommunicationPreferences(event) {
   }
 }
 
-function startVoiceDictation(button = byId("tutor-mic"), input = byId("tutor-input"), status = byId("voice-input-status"), label = "your question") {
+function startVoiceDictation() {
   if (activeRecognition) {
-    if (activeRecognition.button === button) {
-      stopVoiceDictation();
-      return;
-    }
-    activeRecognition.nextStart = [button, input, status, label];
-    stopVoiceDictation(`Dictation stopped. Starting the microphone for ${label}.`);
+    activeRecognition.stop();
     return;
   }
   const Recognition = speechRecognitionConstructor();
-  const blocked = voiceInputBlockMessage();
-  if (blocked || !Recognition) {
-    status.textContent = blocked || "Voice dictation is unavailable. You can type instead.";
-    button.disabled = true;
+  if (!Recognition) {
+    updateVoiceInputStatus();
     return;
   }
-  const tag = state.preferences?.input_language || "en-IN";
+  const tag = languageTag(byId("input-language").value);
+  if (!tag) {
+    showMessage(byId("voice-input-status"), "Voice input is not configured for this language. Choose another language or type instead.");
+    return;
+  }
+  const button = byId("tutor-mic");
+  const input = byId("tutor-input");
   const recognition = new Recognition();
-  const session = {
-    recognition,
-    button,
-    input,
-    status,
-    label,
-    hasTranscript: false,
-    errorMessage: "",
-    stopMessage: "",
-    nextStart: null,
-    stopping: false,
-  };
-  activeRecognition = session;
+  activeRecognition = recognition;
   recognition.lang = tag;
-  recognition.interimResults = true;
+  recognition.interimResults = false;
   recognition.maxAlternatives = 1;
   recognition.onstart = () => {
     button.setAttribute("aria-pressed", "true");
     button.textContent = "Listening…";
-    button.setAttribute("aria-label", `Stop dictating ${label}`);
-    status.textContent = `Listening for ${label}. Speak now; you can edit the recognized text before submitting.`;
+    byId("voice-input-status").textContent = "Listening. Speak now; you can review or edit the transcript before sending.";
   };
   recognition.onresult = (event) => {
-    let finalText = "";
-    let interimText = "";
-    for (let index = event.resultIndex; index < event.results.length; index += 1) {
-      const result = event.results[index];
-      if (result.isFinal) finalText += result[0].transcript;
-      else interimText += result[0].transcript;
+    const transcript = event.results[0][0].transcript.trim();
+    if (transcript) {
+      input.value = input.value.trim()
+        ? `${input.value.trim()} ${transcript}`
+        : transcript;
+      input.focus();
+      byId("voice-input-status").textContent = "Transcript ready. Review or edit it before sending.";
     }
-    if (finalText.trim()) {
-      appendRecognizedText(input, finalText);
-      session.hasTranscript = true;
-    }
-    status.textContent = interimText.trim()
-      ? `Recognizing: ${interimText.trim()}`
-      : session.hasTranscript
-        ? "Transcript ready. Review or edit it before submitting."
-        : "Listening. Speak now, or stop and type instead.";
   };
   recognition.onerror = (event) => {
-    const messages = {
-      "not-allowed": "Microphone permission was denied or blocked. Allow microphone access in browser settings, then try again or type instead.",
-      "service-not-allowed": "The browser's speech service is unavailable. Check browser permissions or type instead.",
-      "audio-capture": "No microphone was found. Connect a microphone or type instead.",
-      "no-speech": "No speech was detected. Try again or type instead.",
-      network: "Speech recognition needs a network connection and could not connect. Check your connection or type instead.",
-      "language-not-supported": "Speech recognition does not support your selected language. Choose another input language or type instead.",
-      aborted: session.stopMessage || "Dictation was stopped. Your text remains editable.",
-    };
-    session.errorMessage = messages[event.error] || `Speech recognition failed (${event.error || "unknown error"}). You can type instead.`;
-    status.textContent = session.errorMessage;
+    const detail = event.error === "not-allowed"
+      ? "Microphone permission was denied. Allow it in your browser settings or type instead."
+      : `Voice recognition failed (${event.error}). You can type instead.`;
+    byId("voice-input-status").textContent = detail;
   };
   recognition.onend = () => {
-    if (activeRecognition === session) activeRecognition = null;
+    activeRecognition = null;
     button.setAttribute("aria-pressed", "false");
     button.textContent = "Dictate";
-    button.setAttribute("aria-label", `Dictate ${label}`);
-    button.disabled = Boolean(voiceInputBlockMessage());
-    if (session.errorMessage) status.textContent = session.errorMessage;
-    else if (session.hasTranscript) status.textContent = "Transcript ready. Review or edit it before submitting.";
-    else if (session.stopMessage) status.textContent = session.stopMessage;
-    if (session.nextStart) startVoiceDictation(...session.nextStart);
   };
   try {
     recognition.start();
   } catch (error) {
-    if (activeRecognition === session) activeRecognition = null;
-    button.setAttribute("aria-pressed", "false");
-    button.textContent = "Dictate";
-    button.disabled = Boolean(voiceInputBlockMessage());
-    status.textContent = `Could not start dictation: ${error.message}. Your text remains editable.`;
+    activeRecognition = null;
+    byId("voice-input-status").textContent = `Could not start voice recognition: ${error.message}`;
   }
 }
 
 function resetSpeechControls(controls) {
   if (!controls) return;
-  controls.listen.disabled = !speechPlaybackSupported();
+  controls.listen.disabled = false;
   controls.pause.disabled = true;
   controls.resume.disabled = true;
   controls.stop.disabled = true;
-}
-
-function speechPlaybackSupported() {
-  return Boolean(
-    window.speechSynthesis
-    && typeof window.speechSynthesis.speak === "function"
-    && typeof window.SpeechSynthesisUtterance === "function",
-  );
-}
-
-function setSpeechStatus(controls, message) {
-  const status = controls?.status || byId("speech-status");
-  if (!status) return;
-  status.textContent = message;
-  status.hidden = false;
 }
 
 function pauseSpeech() {
@@ -449,7 +312,7 @@ function pauseSpeech() {
   window.speechSynthesis.pause();
   activeSpeechControls.pause.disabled = true;
   activeSpeechControls.resume.disabled = false;
-  setSpeechStatus(activeSpeechControls, "Playback paused.");
+  byId("speech-status").textContent = "Playback paused.";
 }
 
 function resumeSpeech() {
@@ -457,7 +320,7 @@ function resumeSpeech() {
   window.speechSynthesis.resume();
   activeSpeechControls.pause.disabled = false;
   activeSpeechControls.resume.disabled = true;
-  setSpeechStatus(activeSpeechControls, "Playback resumed.");
+  byId("speech-status").textContent = "Playback resumed.";
 }
 
 function stopSpeech() {
@@ -465,83 +328,27 @@ function stopSpeech() {
   activeSpeechControls = null;
   if (window.speechSynthesis) window.speechSynthesis.cancel();
   resetSpeechControls(controls);
-  if (controls) setSpeechStatus(controls, "Playback stopped.");
+  if (controls) byId("speech-status").textContent = "Playback stopped.";
 }
 
-function appendSpeechControls(container, text, label, language = null) {
-  if (!state.preferences?.output_modes?.includes("speech") || !text?.trim()) return;
-  const actions = make("div", "speech-controls chat-actions");
-  const listen = make("button", "button button-secondary button-small", "Listen");
-  const pause = make("button", "button button-secondary button-small", "Pause");
-  const resume = make("button", "button button-secondary button-small", "Resume");
-  const stop = make("button", "button button-secondary button-small", "Stop");
-  const status = make("span", "speech-status");
-  const controls = { listen, pause, resume, stop, status };
-  listen.type = "button";
-  listen.setAttribute("aria-label", `Listen to ${label}`);
-  pause.type = "button";
-  pause.setAttribute("aria-label", `Pause speech for ${label}`);
-  resume.type = "button";
-  resume.setAttribute("aria-label", `Resume speech for ${label}`);
-  stop.type = "button";
-  stop.setAttribute("aria-label", `Stop speech for ${label}`);
-  status.setAttribute("role", "status");
-  status.setAttribute("aria-live", "polite");
-  status.hidden = true;
-  listen.disabled = !speechPlaybackSupported();
-  pause.disabled = true;
-  resume.disabled = true;
-  stop.disabled = true;
-  if (!speechPlaybackSupported()) {
-    status.textContent = "Spoken playback is not supported by this browser; the written text remains available.";
-    status.hidden = false;
-  }
-  listen.addEventListener("click", () => speakMessage(text, controls, language));
-  pause.addEventListener("click", pauseSpeech);
-  resume.addEventListener("click", resumeSpeech);
-  stop.addEventListener("click", stopSpeech);
-  actions.append(listen, pause, resume, stop, status);
-  container.append(actions);
-}
-
-function splitSpeechText(text, maxLength = 1800) {
-  const content = text.trim();
-  const chunks = [];
-  let start = 0;
-  while (start < content.length) {
-    let end = Math.min(start + maxLength, content.length);
-    if (end < content.length) {
-      const boundary = content.lastIndexOf(" ", end);
-      if (boundary > start) end = boundary;
-    }
-    const chunk = content.slice(start, end).trim();
-    if (chunk) chunks.push(chunk);
-    start = end;
-    while (/\s/.test(content[start] || "")) start += 1;
-  }
-  return chunks;
-}
-
-function speakMessage(text, controls, language = null) {
+function speakMessage(text, controls) {
   const speech = window.speechSynthesis;
-  const languageNameToSpeak = language || byId("tutor-language")?.value || "English";
-  const tag = languageTag(languageNameToSpeak) || state.preferences?.output_language || "en-IN";
-  if (!state.preferences?.output_modes?.includes("speech")) {
-    setSpeechStatus(controls, "Enable Spoken playback in Preferences before using Listen.");
-    return;
-  }
-  if (!speechPlaybackSupported()) {
-    setSpeechStatus(controls, "Spoken playback is not supported by this browser; the written text remains available.");
+  const language = byId("tutor-language").value;
+  const tag = languageTag(language);
+  const status = byId("speech-status");
+  if (!speech || typeof speech.speak !== "function") {
+    status.textContent = "Spoken playback is not supported by this browser; the written transcript remains available.";
+    status.hidden = false;
     return;
   }
   const baseLanguage = tag?.split("-")[0];
-  const voices = typeof speech.getVoices === "function" ? speech.getVoices() : [];
-  const voice = voices.find((item) => item.lang.toLowerCase() === tag.toLowerCase())
-    || voices.find((item) => item.lang.toLowerCase().split("-")[0] === baseLanguage)
-    || voices.find((item) => item.default)
-    || null;
-  const voiceFallback = voices.length > 0
-    && !voices.some((item) => item.lang.toLowerCase().split("-")[0] === baseLanguage);
+  const voice = speech.getVoices().find((item) => item.lang.toLowerCase() === tag?.toLowerCase())
+    || speech.getVoices().find((item) => item.lang.toLowerCase().split("-")[0] === baseLanguage);
+  if (!tag || !voice) {
+    status.textContent = `No matching ${language} voice is available in this browser. The written transcript remains available.`;
+    status.hidden = false;
+    return;
+  }
   if (activeSpeechControls) resetSpeechControls(activeSpeechControls);
   speech.cancel();
   activeSpeechControls = controls;
@@ -549,46 +356,27 @@ function speakMessage(text, controls, language = null) {
   controls.pause.disabled = false;
   controls.resume.disabled = true;
   controls.stop.disabled = false;
-  try {
-    const chunks = splitSpeechText(text);
-    setSpeechStatus(
-      controls,
-      voiceFallback
-        ? `No ${languageNameToSpeak} voice was found. Playing with the browser's default voice; pronunciation may differ.`
-        : "Playing this text through your browser or device voice.",
-    );
-    chunks.forEach((chunk, index) => {
-      const utterance = new SpeechSynthesisUtterance(chunk);
-      if (voice) utterance.voice = voice;
-      utterance.lang = tag;
-      utterance.rate = state.preferences?.speech_rate || 1;
-      if (index === chunks.length - 1) {
-        utterance.onend = () => {
-          if (activeSpeechControls === controls) {
-            activeSpeechControls = null;
-            resetSpeechControls(controls);
-            setSpeechStatus(controls, "Playback finished.");
-          }
-        };
-      }
-      utterance.onerror = () => {
-        if (activeSpeechControls === controls) {
-          activeSpeechControls = null;
-          speech.cancel();
-          resetSpeechControls(controls);
-          setSpeechStatus(controls, "Browser speech playback failed. The written text remains available.");
-        }
-      };
-      speech.speak(utterance);
-    });
-  } catch {
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.voice = voice;
+  utterance.lang = tag;
+  utterance.rate = state.preferences?.speech_rate || 1;
+  utterance.onend = () => {
     if (activeSpeechControls === controls) {
       activeSpeechControls = null;
-      speech.cancel();
       resetSpeechControls(controls);
+      status.textContent = "Playback finished.";
     }
-    setSpeechStatus(controls, "The browser could not start speech playback. The written text remains available.");
-  }
+  };
+  utterance.onerror = () => {
+    if (activeSpeechControls === controls) {
+      activeSpeechControls = null;
+      resetSpeechControls(controls);
+      status.textContent = "Browser speech playback failed. The written transcript remains available.";
+    }
+  };
+  status.textContent = "Playing the written response through your browser's speech voice.";
+  status.hidden = false;
+  speech.speak(utterance);
 }
 
 function notify(text, kind = "info") {
@@ -602,15 +390,6 @@ function notify(text, kind = "info") {
   }, 6000);
 }
 
-function resetPageScroll() {
-  if (window.location.hash) {
-    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
-  }
-  window.requestAnimationFrame(() => {
-    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-  });
-}
-
 function setAuthMode(mode) {
   const registering = mode === "register";
   byId("login-form").hidden = registering;
@@ -622,12 +401,9 @@ function setAuthMode(mode) {
   byId("auth-screen").hidden = false;
   byId("landing-screen").hidden = true;
   byId("public-header").hidden = true;
-  resetPageScroll();
 }
 
 function showSignedOut(message = "", showLogin = false) {
-  stopVoiceDictation("Dictation stopped because you signed out. Your text remains editable.");
-  stopSpeech();
   state.user = null;
   state.preferences = null;
   state.onboardingRevisit = false;
@@ -652,7 +428,6 @@ function showSignedOut(message = "", showLogin = false) {
     if (showLogin) showMessage(byId("auth-error"), message);
     else notify(message, "error");
   }
-  resetPageScroll();
 }
 
 function showWorkspace() {
@@ -670,15 +445,11 @@ function showWorkspace() {
     ? "TEACHER WORKSPACE"
     : "YOUR LEARNING SPACE";
   byId("teacher-notice").hidden = state.user.role !== "teacher";
-  setScreen("dashboard");
+  window.LearnMateTeacher?.syncChrome();
+  setScreen(state.user.role === "teacher" ? "teacher-overview" : "dashboard");
 }
 
 function setScreen(screen) {
-  const currentScreen = document.querySelector("[data-panel].active")?.dataset.panel;
-  if (currentScreen && currentScreen !== screen) {
-    stopVoiceDictation("Dictation stopped because you changed screens. Your text remains editable.");
-  }
-  if (activeSpeechControls && currentScreen !== screen) stopSpeech();
   document.querySelectorAll("[data-panel]").forEach((panel) => {
     panel.hidden = panel.dataset.panel !== screen;
     panel.classList.toggle("active", panel.dataset.panel === screen);
@@ -686,14 +457,17 @@ function setScreen(screen) {
   document.querySelectorAll(".app-navigation [data-screen]").forEach((button) => {
     button.classList.toggle("active", button.dataset.screen === screen);
   });
-  resetPageScroll();
   byId("app-navigation").classList.remove("open");
+  byId("teacher-navigation")?.classList.remove("open");
   document.querySelector(".menu-toggle").setAttribute("aria-expanded", "false");
   if (screen === "tutor") {
     loadTutorSources();
     loadConversations().catch((error) => showMessage(byId("tutor-message"), error.message));
   }
   if (screen === "classrooms") loadClassrooms().catch((error) => showMessage(byId("classroom-message"), error.message));
+  if (screen.startsWith("teacher-")) {
+    window.LearnMateTeacher?.onScreenChange(screen);
+  }
 }
 
 function setAIStatus(ai) {
@@ -735,6 +509,7 @@ function setAIStatus(ai) {
   byId("study-language").disabled = !ai.configured;
   byId("tutor-language").disabled = !ai.configured;
   updateVoiceInputStatus();
+  window.LearnMateTeacher?.syncChrome();
 }
 
 async function loadAIStatus() {
@@ -1598,7 +1373,6 @@ async function loadNextQuestion() {
 }
 
 function renderQuestion() {
-  stopSpeech();
   const area = byId("question-area");
   area.replaceChildren();
   area.hidden = false;
@@ -1607,15 +1381,6 @@ function renderQuestion() {
   const recallPrefix = state.isDelayedRecall ? "Delayed recall · " : "";
   heading.append(make("span", "eyebrow", `${recallPrefix}${question.question_type.replaceAll("_", " ")} · Difficulty ${question.difficulty}/5`));
   const prompt = make("h2", "question-prompt", question.question);
-  const choices = question.question_type === "mcq"
-    ? question.options.map((option, index) => `Option ${String.fromCharCode(65 + index)}: ${option}`).join("\n")
-    : "";
-  appendSpeechControls(
-    area,
-    [question.question, choices].filter(Boolean).join("\n"),
-    "this practice question",
-    byId("study-language").value,
-  );
   const form = make("form", "answer-form");
   form.id = "answer-form";
   if (question.question_type === "mcq") {
@@ -1728,7 +1493,6 @@ async function submitAnswer(event) {
 }
 
 function renderEvaluation(result) {
-  stopSpeech();
   const area = byId("question-area");
   const existingRetry = area.querySelector(".retry-bar");
   if (existingRetry) existingRetry.remove();
@@ -1788,12 +1552,6 @@ function renderEvaluation(result) {
     resultPanel.append(next);
   }
 
-  const evaluationText = [...resultPanel.querySelectorAll("h3, p, li")]
-    .map((element) => element.textContent.trim())
-    .filter(Boolean)
-    .join("\n");
-  appendSpeechControls(resultPanel, evaluationText, "this practice feedback", byId("study-language").value);
-
   const question = area.querySelector(".question-prompt");
   const answerForm = area.querySelector("#answer-form");
   if (answerForm) answerForm.remove();
@@ -1802,7 +1560,6 @@ function renderEvaluation(result) {
 }
 
 function renderDiagnosticStep(sequence) {
-  stopSpeech();
   const area = byId("diagnostic-area");
   area.replaceChildren();
   area.hidden = false;
@@ -1819,12 +1576,6 @@ function renderDiagnosticStep(sequence) {
     area.append(make("p", "muted-copy", sequence.uncertainty_reason));
   }
   area.append(make("h2", "question-prompt", step.question));
-  appendSpeechControls(
-    area,
-    [sequence.uncertainty_reason, step.question].filter(Boolean).join("\n"),
-    "this follow-up question",
-    byId("study-language").value,
-  );
 
   if (step.evaluation_status === "pending_ai_retry" && step.student_answer) {
     showRetryBox(area, "Your follow-up answer is saved and waiting for AI evaluation.", () => retryDiagnosticStep(step.id));
@@ -2099,7 +1850,6 @@ function updateTutorModeStatus(sourceType) {
 }
 
 function renderConversationMessages(messages) {
-  stopSpeech();
   const thread = byId("tutor-thread");
   thread.replaceChildren();
   if (messages.length === 0) {
@@ -2110,8 +1860,32 @@ function renderConversationMessages(messages) {
     const bubble = make("article", `chat-message ${message.role === "student" ? "chat-user" : "chat-assistant"}`);
     bubble.append(make("span", "chat-role", message.role === "student" ? "YOU" : "LEARNMATE"));
     bubble.append(make("p", "", message.content));
-    if (message.role === "assistant") {
-      appendSpeechControls(bubble, message.content, "this tutor response", byId("tutor-language").value);
+    if (
+      message.role === "assistant"
+      && state.preferences?.output_modes.includes("speech")
+    ) {
+      const actions = make("div", "chat-actions");
+      const listen = make("button", "button button-secondary button-small", "Listen");
+      const pause = make("button", "button button-secondary button-small", "Pause");
+      const resume = make("button", "button button-secondary button-small", "Resume");
+      const stop = make("button", "button button-secondary button-small", "Stop");
+      const controls = { listen, pause, resume, stop };
+      listen.type = "button";
+      listen.setAttribute("aria-label", "Listen to this response");
+      const speechAvailable = Boolean(
+        window.speechSynthesis
+        && typeof window.speechSynthesis.speak === "function",
+      );
+      listen.disabled = !speechAvailable;
+      pause.disabled = true;
+      resume.disabled = true;
+      stop.disabled = true;
+      listen.addEventListener("click", () => speakMessage(message.content, controls));
+      pause.addEventListener("click", pauseSpeech);
+      resume.addEventListener("click", resumeSpeech);
+      stop.addEventListener("click", stopSpeech);
+      actions.append(listen, pause, resume, stop);
+      bubble.append(actions);
     }
     thread.append(bubble);
   });
@@ -2180,8 +1954,6 @@ async function authenticate(event) {
 }
 
 async function logout() {
-  stopVoiceDictation("Dictation stopped because you signed out. Your text remains editable.");
-  stopSpeech();
   if (state.sessionId) await finishPractice(false);
   try {
     await api("/auth/logout", { method: "POST" });
@@ -2247,7 +2019,7 @@ document.addEventListener("click", (event) => {
   const homeButton = event.target.closest("[data-action='home']");
   if (homeButton) {
     event.preventDefault();
-    if (state.user) setScreen("dashboard");
+    if (state.user) setScreen(state.user.role === "teacher" ? "teacher-overview" : "dashboard");
     else showSignedOut();
   }
 });
@@ -2277,12 +2049,7 @@ byId("delete-subject-button").addEventListener("click", deleteSubject);
 byId("start-session").addEventListener("click", startPractice);
 byId("finish-session").addEventListener("click", () => finishPractice());
 byId("tutor-form").addEventListener("submit", sendTutorMessage);
-byId("tutor-mic").addEventListener("click", () => startVoiceDictation(
-  byId("tutor-mic"),
-  byId("tutor-input"),
-  byId("voice-input-status"),
-  "your question",
-));
+byId("tutor-mic").addEventListener("click", startVoiceDictation);
 byId("preferences-form").addEventListener("submit", saveCommunicationPreferences);
 byId("communication-profile").addEventListener("change", (event) => {
   applyCommunicationPreset(event.currentTarget.value);
@@ -2389,14 +2156,14 @@ byId("classroom-assignment-form").addEventListener("submit", async (event) => {
   }
 });
 document.querySelector(".menu-toggle").addEventListener("click", (event) => {
-  const open = byId("app-navigation").classList.toggle("open");
+  const nav = state.user?.role === "teacher" ? byId("teacher-navigation") : byId("app-navigation");
+  const open = nav.classList.toggle("open");
   event.currentTarget.setAttribute("aria-expanded", String(open));
 });
 
 populateLanguageOptions();
-observeDictationFields();
 window.addEventListener("pagehide", () => {
-  stopVoiceDictation();
+  if (activeRecognition) activeRecognition.stop();
   stopSpeech();
 });
 initialize();
@@ -2444,6 +2211,13 @@ async function loadClassroomDetail(classroomId) {
   byId("teacher-resource-actions").hidden = state.user?.role !== "teacher";
   await loadClassroomResources(classroomId);
   await loadClassroomAssignments(classroomId);
+  const quizSection = byId("student-classroom-quizzes");
+  if (quizSection) {
+    quizSection.hidden = state.user?.role !== "student";
+    if (state.user?.role === "student") {
+      await loadStudentClassroomQuizzes(classroomId);
+    }
+  }
 }
 
 async function loadClassroomResources(classroomId) {
@@ -2457,13 +2231,394 @@ async function loadClassroomResources(classroomId) {
     }
     resources.forEach((resource) => {
       const card = make("article", "history-row");
-      card.append(make("b", "", resource.title), make("p", "", resource.content));
-      appendSpeechControls(card, `${resource.title}\n${resource.content}`, "this classroom resource");
+      const copy = make("span", "row-copy");
+      copy.append(make("b", "", resource.title));
+      if (resource.original_filename) {
+        copy.append(make("small", "", `File: ${resource.original_filename}${resource.size_bytes ? ` · ${formatBytes(resource.size_bytes)}` : ""}`));
+      }
+      copy.append(make("p", "", resource.content));
+      card.append(copy);
+      if (resource.resource_type === "file") {
+        const dl = make("a", "button button-small button-secondary", "Download");
+        dl.href = `${API_BASE}/api/classrooms/${encodeURIComponent(classroomId)}/resources/${encodeURIComponent(resource.id)}/download`;
+        dl.target = "_blank";
+        dl.rel = "noopener";
+        card.append(dl);
+      }
       list.append(card);
     });
   } catch (error) {
     showMessage(byId("classroom-detail-message"), error.message);
   }
+}
+
+async function loadStudentClassroomQuizzes(classroomId) {
+  const list = byId("student-quiz-list");
+  const runner = byId("student-quiz-runner");
+  if (!list || !runner) return;
+  list.replaceChildren();
+  runner.hidden = true;
+  runner.replaceChildren();
+  showMessage(byId("student-quiz-message"), "");
+  try {
+    const quizzes = await api(`/classrooms/${encodeURIComponent(classroomId)}/quizzes`);
+    if (!quizzes.length) {
+      list.append(make("p", "muted-copy", "No quizzes have been published in this classroom yet."));
+      return;
+    }
+    quizzes.forEach((quiz) => {
+      const card = make("article", "history-row");
+      const copy = make("span", "row-copy");
+      copy.append(make("b", "", quiz.title));
+      const latest = quiz.latest_attempt;
+      const attemptNote = latest
+        ? ` · Latest: ${latest.score_count}/${latest.total_questions} (${latest.score_percentage}%) ${latest.passed ? "· Passed" : "· Below passing"}`
+        : "";
+      copy.append(make(
+        "small",
+        "",
+        `${quiz.topic} · ${quiz.difficulty} · ${quiz.total_questions} questions · Pass mark: ${quiz.passing_mark}/${quiz.total_questions}${attemptNote}`,
+      ));
+      const actions = make("div", "teacher-actions-row");
+      const startBtn = make("button", "button button-small button-primary", latest ? "Retake quiz" : "Start quiz");
+      startBtn.type = "button";
+      startBtn.disabled = !state.ai?.configured;
+      startBtn.addEventListener("click", () => openStudentQuizRunner(quiz.id));
+      actions.append(startBtn);
+      if (quiz.active_remediation) {
+        const remLabel = quiz.active_remediation.session_mode === "voluntary_improvement"
+          ? "Continue improvement"
+          : "Open remediation";
+        const remBtn = make("button", "button button-small button-secondary", remLabel);
+        remBtn.type = "button";
+        remBtn.addEventListener("click", async () => {
+          const session = await api(`/remediation/${encodeURIComponent(quiz.active_remediation.id)}`);
+          runner.hidden = false;
+          runner.replaceChildren();
+          renderStudentRemediationBox(runner, quiz.id, session);
+        });
+        actions.append(remBtn);
+      }
+      card.append(copy, actions);
+      list.append(card);
+    });
+  } catch (error) {
+    showMessage(byId("student-quiz-message"), error.message);
+  }
+}
+
+async function openStudentQuizRunner(quizId) {
+  const runner = byId("student-quiz-runner");
+  if (!runner) return;
+  showMessage(byId("student-quiz-message"), "");
+  try {
+    const quiz = await api(`/quizzes/${encodeURIComponent(quizId)}`);
+    runner.hidden = false;
+    runner.replaceChildren();
+
+    const header = make("div", "surface-heading compact");
+    const info = make("div", "");
+    info.append(
+      make("span", "eyebrow", `${quiz.difficulty.toUpperCase()} · PASSING MARK ${quiz.passing_mark}/${quiz.total_questions}`),
+      make("h3", "", quiz.title),
+      make("p", "muted-copy", `Topic: ${quiz.topic}. Provide both your answer and your reasoning.`),
+    );
+    header.append(info);
+    runner.append(header);
+
+    const form = make("form", "answer-form");
+    (quiz.questions || []).forEach((q, idx) => {
+      const box = make("div", "student-quiz-question");
+      box.append(
+        make("span", "eyebrow", `Question ${idx + 1} · ${q.question_type.replaceAll("_", " ")}`),
+        make("b", "", q.question_text),
+      );
+      if (q.question_type === "mcq" && q.options?.length) {
+        q.options.forEach((opt, optIdx) => {
+          const lbl = make("label", "option-row");
+          const inp = document.createElement("input");
+          inp.type = "radio";
+          inp.name = `q_ans_${q.id}`;
+          inp.value = opt;
+          inp.required = true;
+          lbl.append(inp, make("span", "option-letter", String.fromCharCode(65 + optIdx)), make("span", "", opt));
+          box.append(lbl);
+        });
+      } else {
+        const ta = document.createElement("textarea");
+        ta.name = `q_ans_${q.id}`;
+        ta.rows = 3;
+        ta.required = true;
+        ta.placeholder = "Write your answer…";
+        box.append(ta);
+      }
+      box.append(
+        buildReasoningField(`q_reason_${q.id}`, "Explain your reasoning"),
+        buildConfidenceFieldset(`q_conf_${q.id}`),
+      );
+      form.append(box);
+    });
+
+    const submitBtn = make("button", "button button-primary", "Submit quiz answers");
+    submitBtn.type = "submit";
+    form.append(submitBtn);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const answers = (quiz.questions || []).map((q) => ({
+        question_id: q.id,
+        answer: (fd.get(`q_ans_${q.id}`) || "").toString().trim(),
+        reasoning: (fd.get(`q_reason_${q.id}`) || "").toString().trim(),
+        confidence: fd.get(`q_conf_${q.id}`) ? fd.get(`q_conf_${q.id}`).toString() : null,
+      }));
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Evaluating answers…";
+      try {
+        const result = await api(`/quizzes/${encodeURIComponent(quiz.id)}/attempt`, {
+          method: "POST",
+          body: {
+            answers,
+            language: byId("study-language")?.value || "English",
+          },
+        });
+        renderStudentQuizEvaluation(runner, quiz.id, result);
+        await loadStudentClassroomQuizzes(state.classroomId);
+        // Keep evaluation visible after refreshing list
+        const updatedRunner = byId("student-quiz-runner");
+        updatedRunner.hidden = false;
+        renderStudentQuizEvaluation(updatedRunner, quiz.id, result);
+      } catch (err) {
+        showMessage(byId("student-quiz-message"), err.message);
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Submit quiz answers";
+      }
+    });
+    runner.append(form);
+  } catch (error) {
+    showMessage(byId("student-quiz-message"), error.message);
+  }
+}
+
+function renderStudentQuizEvaluation(container, quizId, result) {
+  container.replaceChildren();
+  const summary = make("section", `evaluation ${result.passed ? "evaluation-correct" : "evaluation-review"}`);
+  summary.append(
+    make("h3", "", `Score: ${result.score_count}/${result.total_questions} (${result.score_percentage}%) · ${result.passed ? "Passed" : "Below Passing Mark"}`),
+    make("p", "", result.passed
+      ? `You met the passing mark (${result.passing_mark}/${result.total_questions}). Review your feedback below or choose "I want to improve more" for deeper practice.`
+      : `Passing mark is ${result.passing_mark}/${result.total_questions}. Personalized remediation has been started below using your classroom study materials.`),
+  );
+
+  (result.answers || []).forEach((ans, idx) => {
+    const item = make("div", "student-quiz-question");
+    item.append(
+      make("b", "", `Q${idx + 1} (${ans.concept}): ${ans.is_correct ? "Correct" : "Needs review"} · ${Math.round(ans.score * 100)}%`),
+      make("p", "", `Feedback: ${ans.feedback}`),
+      make("p", "explanation-copy", ans.simple_explanation),
+    );
+    summary.append(item);
+  });
+
+  if (result.can_improve_more) {
+    const improveBtn = make("button", "button button-secondary", "I want to improve more");
+    improveBtn.type = "button";
+    improveBtn.addEventListener("click", async () => {
+      improveBtn.disabled = true;
+      improveBtn.textContent = "Preparing practice…";
+      try {
+        const session = await api(
+          `/quizzes/${encodeURIComponent(quizId)}/attempts/${encodeURIComponent(result.attempt_id)}/improve`,
+          {
+            method: "POST",
+            body: { language: byId("study-language")?.value || "English" },
+          },
+        );
+        renderStudentRemediationBox(container, quizId, session);
+      } catch (err) {
+        showMessage(byId("student-quiz-message"), err.message);
+        improveBtn.disabled = false;
+        improveBtn.textContent = "I want to improve more";
+      }
+    });
+    summary.append(improveBtn);
+  }
+  container.append(summary);
+
+  if (result.remediation_session) {
+    renderStudentRemediationBox(container, quizId, result.remediation_session);
+  }
+}
+
+function renderStudentRemediationBox(container, quizId, session) {
+  const existing = container.querySelector(".remediation-box");
+  if (existing) existing.remove();
+  const box = make("section", "remediation-box");
+  const isVoluntary = session.session_mode === "voluntary_improvement";
+  box.append(
+    make("span", "eyebrow", isVoluntary ? "VOLUNTARY IMPROVEMENT" : "PERSONALIZED REMEDIATION"),
+    make("h3", "", isVoluntary ? "Deepen Your Understanding" : "Let's Strengthen These Concepts"),
+    make("p", "", session.explanation_text),
+  );
+
+  if (session.material_examples?.length) {
+    const exBox = make("div", "evidence-box");
+    exBox.append(make("h4", "", "Examples from classroom study materials"));
+    const ul = document.createElement("ul");
+    session.material_examples.forEach((ex) => ul.append(make("li", "", ex)));
+    exBox.append(ul);
+    box.append(exBox);
+  }
+
+  (session.practice_questions || []).forEach((pq, idx) => {
+    const qBox = make("div", "student-quiz-question");
+    qBox.append(
+      make("span", "eyebrow", `Practice ${idx + 1} · ${pq.concept}`),
+      make("b", "", pq.question),
+    );
+    if (pq.student_answer) {
+      qBox.append(
+        make("p", "", `Your answer: ${pq.student_answer} (${pq.is_correct ? "Correct" : "Review"})`),
+        make("p", "", `Feedback: ${pq.feedback || ""}`),
+      );
+    } else {
+      const form = make("form", "answer-form");
+      if (pq.question_type === "mcq" && pq.options?.length) {
+        pq.options.forEach((opt, i) => {
+          const lbl = make("label", "option-row");
+          const inp = document.createElement("input");
+          inp.type = "radio";
+          inp.name = "answer";
+          inp.value = opt;
+          inp.required = true;
+          lbl.append(inp, make("span", "option-letter", String.fromCharCode(65 + i)), make("span", "", opt));
+          form.append(lbl);
+        });
+      } else {
+        const ta = document.createElement("textarea");
+        ta.name = "answer";
+        ta.rows = 3;
+        ta.required = true;
+        ta.placeholder = "Your practice answer…";
+        form.append(ta);
+      }
+      form.append(buildReasoningField("reasoning", "Explain your reasoning"));
+      const subBtn = make("button", "button button-secondary button-small", "Check practice answer");
+      subBtn.type = "submit";
+      form.append(subBtn);
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(form);
+        subBtn.disabled = true;
+        subBtn.textContent = "Evaluating…";
+        try {
+          const updated = await api(`/remediation/${encodeURIComponent(session.id)}/practice/submit`, {
+            method: "POST",
+            body: {
+              question_id: pq.id,
+              answer: (fd.get("answer") || "").toString().trim(),
+              reasoning: (fd.get("reasoning") || "").toString().trim(),
+              language: byId("study-language")?.value || "English",
+            },
+          });
+          renderStudentRemediationBox(container, quizId, updated);
+        } catch (err) {
+          showMessage(byId("student-quiz-message"), err.message);
+          subBtn.disabled = false;
+          subBtn.textContent = "Check practice answer";
+        }
+      });
+      qBox.append(form);
+    }
+    box.append(qBox);
+  });
+
+  if (session.status === "completed") {
+    const doneBanner = make("div", `evaluation ${session.reassessment_passed ? "evaluation-correct" : "evaluation-review"}`);
+    doneBanner.append(
+      make("h3", "", `Reassessment Complete: ${session.reassessment_score}% (${session.reassessment_passed ? "Passed" : "Needs further support"})`),
+    );
+    (session.reassessment_questions || []).forEach((rq, i) => {
+      doneBanner.append(make("p", "", `Q${i + 1}: ${rq.is_correct ? "Correct" : "Incorrect"} — ${rq.feedback || ""}`));
+    });
+    box.append(doneBanner);
+  } else if (session.status === "reassessment_ready" && session.reassessment_questions?.length) {
+    const rForm = make("form", "answer-form");
+    rForm.append(make("h3", "", "Reassessment"));
+    session.reassessment_questions.forEach((rq, idx) => {
+      const rqBox = make("div", "student-quiz-question");
+      rqBox.append(make("span", "eyebrow", `Reassessment ${idx + 1} · ${rq.concept}`), make("b", "", rq.question));
+      if (rq.question_type === "mcq" && rq.options?.length) {
+        rq.options.forEach((opt, i) => {
+          const lbl = make("label", "option-row");
+          const inp = document.createElement("input");
+          inp.type = "radio";
+          inp.name = `r_ans_${rq.id}`;
+          inp.value = opt;
+          inp.required = true;
+          lbl.append(inp, make("span", "option-letter", String.fromCharCode(65 + i)), make("span", "", opt));
+          rqBox.append(lbl);
+        });
+      } else {
+        const ta = document.createElement("textarea");
+        ta.name = `r_ans_${rq.id}`;
+        ta.rows = 3;
+        ta.required = true;
+        ta.placeholder = "Your reassessment answer…";
+        rqBox.append(ta);
+      }
+      rqBox.append(buildReasoningField(`r_reason_${rq.id}`, "Explain your reasoning"));
+      rForm.append(rqBox);
+    });
+    const rSub = make("button", "button button-primary", "Submit reassessment");
+    rSub.type = "submit";
+    rForm.append(rSub);
+    rForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(rForm);
+      rSub.disabled = true;
+      rSub.textContent = "Evaluating reassessment…";
+      try {
+        const completed = await api(`/remediation/${encodeURIComponent(session.id)}/reassessment/submit`, {
+          method: "POST",
+          body: {
+            answers: session.reassessment_questions.map((rq) => ({
+              question_id: rq.id,
+              answer: (fd.get(`r_ans_${rq.id}`) || "").toString().trim(),
+              reasoning: (fd.get(`r_reason_${rq.id}`) || "").toString().trim(),
+            })),
+            language: byId("study-language")?.value || "English",
+          },
+        });
+        renderStudentRemediationBox(container, quizId, completed);
+      } catch (err) {
+        showMessage(byId("student-quiz-message"), err.message);
+        rSub.disabled = false;
+        rSub.textContent = "Submit reassessment";
+      }
+    });
+    box.append(rForm);
+  } else {
+    const startReassess = make("button", "button button-primary", "Take reassessment");
+    startReassess.type = "button";
+    startReassess.addEventListener("click", async () => {
+      startReassess.disabled = true;
+      startReassess.textContent = "Generating reassessment…";
+      try {
+        const updated = await api(`/remediation/${encodeURIComponent(session.id)}/reassessment/start`, {
+          method: "POST",
+          body: { language: byId("study-language")?.value || "English" },
+        });
+        renderStudentRemediationBox(container, quizId, updated);
+      } catch (err) {
+        showMessage(byId("student-quiz-message"), err.message);
+        startReassess.disabled = false;
+        startReassess.textContent = "Take reassessment";
+      }
+    });
+    box.append(startReassess);
+  }
+
+  container.append(box);
 }
 
 async function loadClassroomAssignments(classroomId) {
@@ -2503,14 +2658,6 @@ async function loadClassroomAssignments(classroomId) {
         review.addEventListener("click", () => loadAssignmentSubmissions(assignment.id));
         card.append(review);
       }
-      const assignmentText = [
-        assignment.title,
-        assignment.description,
-        assignment.due_at ? `Due: ${assignment.due_at}` : "",
-        assignment.submission_status ? `Status: ${assignment.submission_status}` : "",
-        assignment.submission_feedback ? `Feedback: ${assignment.submission_feedback}` : "",
-      ].filter(Boolean).join("\n");
-      appendSpeechControls(card, assignmentText, "this classroom assignment");
       list.append(card);
     });
   } catch (error) {
@@ -2548,15 +2695,6 @@ async function loadAssignmentSubmissions(assignmentId) {
       card.append(make("b", "", submission.student_name || "Student"));
       card.append(make("p", "", submission.content));
       card.append(make("small", "", `Status: ${submission.status || "submitted"}`));
-      appendSpeechControls(
-        card,
-        [
-          `${submission.student_name || "Student"}'s submission`,
-          submission.content,
-          submission.feedback ? `Previously saved feedback: ${submission.feedback}` : "",
-        ].filter(Boolean).join("\n"),
-        "this student submission",
-      );
       const feedback = document.createElement("textarea");
       feedback.rows = 2;
       feedback.maxLength = 10000;
@@ -2649,7 +2787,6 @@ function showOnboardingScreen({ revisit = false, profile = null, preferences = n
   byId("app-screen").hidden = true;
   byId("app-header").hidden = true;
   byId("onboarding-screen").hidden = false;
-  resetPageScroll();
   showMessage(byId("onboarding-message"), "");
 
   byId("onboarding-eyebrow").textContent = isTeacher ? "TEACHER SETUP" : "WELCOME TO LEARNMATE";

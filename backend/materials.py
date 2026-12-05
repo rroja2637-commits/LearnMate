@@ -114,3 +114,13 @@ def store_material(user_id: str, material_id: str, original_name: str, content: 
     destination = destination_dir / f"{material_id}{Path(original_name).suffix.lower()}"
     destination.write_bytes(content)
     return destination
+
+
+def store_classroom_material(
+    classroom_id: str, resource_id: str, original_name: str, content: bytes
+) -> Path:
+    destination_dir = UPLOAD_DIR / "classrooms" / classroom_id
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    destination = destination_dir / f"{resource_id}{Path(original_name).suffix.lower()}"
+    destination.write_bytes(content)
+    return destination

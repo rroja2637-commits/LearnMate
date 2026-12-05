@@ -515,3 +515,160 @@ def initialize_database() -> None:
                 "ALTER TABLE assignment_submissions "
                 "ADD COLUMN status TEXT NOT NULL DEFAULT 'submitted'"
             )
+
+        classroom_resource_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(classroom_resources)")
+        }
+        classroom_resource_migrations = {
+            "resource_type": "TEXT NOT NULL DEFAULT 'text'",
+            "original_filename": "TEXT",
+            "stored_path": "TEXT",
+            "media_type": "TEXT",
+            "size_bytes": "INTEGER NOT NULL DEFAULT 0",
+        }
+        for column, definition in classroom_resource_migrations.items():
+            if column not in classroom_resource_columns:
+                connection.execute(
+                    f"ALTER TABLE classroom_resources ADD COLUMN {column} {definition}"
+                )
+
+        connection.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS classroom_quizzes (
+                id TEXT PRIMARY KEY,
+                classroom_id TEXT NOT NULL REFERENCES classrooms(id) ON DELETE CASCADE,
+                teacher_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                title TEXT NOT NULL,
+                topic TEXT NOT NULL,
+                quiz_type TEXT NOT NULL DEFAULT 'daily'
+                    CHECK (quiz_type IN ('daily', 'weekly', 'chapter', 'custom')),
+                difficulty TEXT NOT NULL DEFAULT 'medium'
+                    CHECK (difficulty IN ('easy', 'medium', 'hard')),
+                question_format TEXT NOT NULL DEFAULT 'mcq'
+                    CHECK (question_format IN (
+                        'mcq', 'short_answer', 'long_answer', 'descriptive', 'problem_solving', 'mixed'
+                    )),
+                total_questions INTEGER NOT NULL CHECK (total_questions >= 0),
+                passing_mark INTEGER NOT NULL CHECK (passing_mark >= 0),
+                resource_ids_json TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'draft'
+                    CHECK (status IN ('draft', 'published', 'closed')),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                published_at TEXT,
+                closed_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS classroom_quizzes_classroom_idx
+                ON classroom_quizzes(classroom_id, status, created_at);
+
+            CREATE TABLE IF NOT EXISTS classroom_quiz_questions (
+                id TEXT PRIMARY KEY,
+                quiz_id TEXT NOT NULL REFERENCES classroom_quizzes(id) ON DELETE CASCADE,
+                question_order INTEGER NOT NULL,
+                question_text TEXT NOT NULL,
+                question_type TEXT NOT NULL DEFAULT 'mcq'
+                    CHECK (question_type IN (
+                        'mcq', 'short_answer', 'long_answer', 'descriptive', 'problem_solving'
+                    )),
+                options_json TEXT NOT NULL DEFAULT '[]',
+                correct_answer TEXT NOT NULL,
+                explanation TEXT NOT NULL DEFAULT '',
+                concept TEXT NOT NULL DEFAULT '',
+                source_material_title TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS classroom_quiz_questions_quiz_idx
+                ON classroom_quiz_questions(quiz_id, question_order);
+
+            CREATE TABLE IF NOT EXISTS classroom_quiz_attempts (
+                id TEXT PRIMARY KEY,
+                quiz_id TEXT NOT NULL REFERENCES classroom_quizzes(id) ON DELETE CASCADE,
+                classroom_id TEXT NOT NULL REFERENCES classrooms(id) ON DELETE CASCADE,
+                student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                attempt_number INTEGER NOT NULL DEFAULT 1,
+                score_count REAL NOT NULL,
+                total_questions INTEGER NOT NULL,
+                score_percentage REAL NOT NULL,
+                passed INTEGER NOT NULL CHECK (passed IN (0, 1)),
+                remediation_required INTEGER NOT NULL DEFAULT 0 CHECK (remediation_required IN (0, 1)),
+                submitted_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS classroom_quiz_attempts_student_idx
+                ON classroom_quiz_attempts(classroom_id, student_id, submitted_at);
+            CREATE INDEX IF NOT EXISTS classroom_quiz_attempts_quiz_idx
+                ON classroom_quiz_attempts(quiz_id, student_id);
+
+            CREATE TABLE IF NOT EXISTS classroom_quiz_attempt_answers (
+                id TEXT PRIMARY KEY,
+                attempt_id TEXT NOT NULL REFERENCES classroom_quiz_attempts(id) ON DELETE CASCADE,
+                question_id TEXT NOT NULL REFERENCES classroom_quiz_questions(id) ON DELETE CASCADE,
+                student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                concept TEXT NOT NULL DEFAULT '',
+                student_answer TEXT NOT NULL,
+                student_reasoning TEXT NOT NULL DEFAULT '',
+                confidence_level TEXT,
+                is_correct INTEGER NOT NULL CHECK (is_correct IN (0, 1)),
+                score REAL NOT NULL CHECK (score BETWEEN 0 AND 1),
+                reasoning_quality TEXT NOT NULL DEFAULT 'partial',
+                feedback TEXT NOT NULL DEFAULT '',
+                simple_explanation TEXT NOT NULL DEFAULT '',
+                misconceptions_json TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS classroom_quiz_attempt_answers_attempt_idx
+                ON classroom_quiz_attempt_answers(attempt_id);
+
+            CREATE TABLE IF NOT EXISTS classroom_remediation_sessions (
+                id TEXT PRIMARY KEY,
+                classroom_id TEXT NOT NULL REFERENCES classrooms(id) ON DELETE CASCADE,
+                quiz_id TEXT NOT NULL REFERENCES classroom_quizzes(id) ON DELETE CASCADE,
+                quiz_attempt_id TEXT NOT NULL REFERENCES classroom_quiz_attempts(id) ON DELETE CASCADE,
+                student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                session_mode TEXT NOT NULL DEFAULT 'remediation'
+                    CHECK (session_mode IN ('remediation', 'voluntary_improvement')),
+                weak_concepts_json TEXT NOT NULL DEFAULT '[]',
+                explanation_text TEXT NOT NULL DEFAULT '',
+                material_examples_json TEXT NOT NULL DEFAULT '[]',
+                practice_questions_json TEXT NOT NULL DEFAULT '[]',
+                reassessment_questions_json TEXT NOT NULL DEFAULT '[]',
+                reassessment_score REAL,
+                reassessment_passed INTEGER CHECK (reassessment_passed IN (0, 1) OR reassessment_passed IS NULL),
+                status TEXT NOT NULL DEFAULT 'active'
+                    CHECK (status IN ('active', 'practice_completed', 'reassessment_ready', 'completed')),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                completed_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS classroom_remediation_student_idx
+                ON classroom_remediation_sessions(classroom_id, student_id, created_at);
+
+            CREATE TABLE IF NOT EXISTS teacher_alerts (
+                id TEXT PRIMARY KEY,
+                teacher_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                classroom_id TEXT NOT NULL REFERENCES classrooms(id) ON DELETE CASCADE,
+                student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                alert_type TEXT NOT NULL CHECK (
+                    alert_type IN (
+                        'repeated_quiz_failure',
+                        'persistent_concept_struggle',
+                        'reassessment_failure',
+                        'low_improvement'
+                    )
+                ),
+                concept TEXT NOT NULL DEFAULT '',
+                reason TEXT NOT NULL,
+                severity TEXT NOT NULL DEFAULT 'medium'
+                    CHECK (severity IN ('low', 'medium', 'high', 'critical')),
+                status TEXT NOT NULL DEFAULT 'open'
+                    CHECK (status IN ('open', 'acknowledged', 'resolved')),
+                support_notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                acknowledged_at TEXT,
+                resolved_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS teacher_alerts_teacher_idx
+                ON teacher_alerts(teacher_id, status, classroom_id);
+            """
+        )

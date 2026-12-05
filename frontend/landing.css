@@ -1509,26 +1509,13 @@
   .lm-workspace .lm-btn { width: 100%; }
 }
 
-@media (min-width: 561px) and (max-width: 720px) {
-  .lm-hero__inner {
-    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-    align-items: start;
-    gap: 0.35rem;
-  }
-  .lm-hero__title { font-size: clamp(1.7rem, 4.7vw, 2.1rem); }
-  .lm-hero__stage { min-height: 16rem; place-items: start center; }
-  .lm-robot { width: min(100%, 14rem); margin-top: 1.75rem; }
-  .lm-chip { display: none; }
-}
-
 @media (max-width: 560px) {
   .lm-nav__actions .lm-btn--quiet { display: none; }
   .lm-brand { font-size: 1rem; }
   .lm-nav__inner { min-height: 64px; gap: 0.5rem; }
-  .lm-hero__inner { display: flex; flex-direction: column; gap: 0.75rem; }
-  .lm-hero__stage { order: -1; width: 100%; min-height: 17rem; }
-  .lm-robot { width: min(100%, 15rem); }
-  .lm-chip { display: none; }
+  .lm-hero__stage { min-height: 21rem; }
+  .lm-chip--explain,
+  .lm-chip--check { display: none; }
   .lm-pillars__grid { grid-template-columns: minmax(0, 1fr); }
   .lm-footer__inner { grid-template-columns: minmax(0, 1fr); }
   .lm-footer__base { flex-direction: column; align-items: flex-start; }

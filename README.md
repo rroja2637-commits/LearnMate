@@ -28,13 +28,7 @@ Requirements: Python 3.10 or later. This project has been checked with Python 3.
    API status: `http://127.0.0.1:8000/api/health`  
    Interactive API docs: `http://127.0.0.1:8000/docs`
 
-FastAPI serves the frontend and API on one origin at `http://127.0.0.1:8000`; this is the recommended website URL. For a separate frontend at `http://localhost:4173`, start this second PowerShell command from the project root and leave its terminal open:
-
-```powershell
-python -m http.server 4173 --bind 127.0.0.1 --directory C:\LearnMate\frontend
-```
-
-The frontend on port 4173 calls the backend on port 8000; the backend must also be running. The API uses `backend/data/learnmate.sqlite3`; uploaded files are stored under `backend/data/uploads`. Both are local persistent data and should be backed up. Do not put real student records in an unprotected development environment.
+FastAPI serves the frontend and API on one origin, so the browser uses same-origin HttpOnly session cookies. The API uses `backend/data/learnmate.sqlite3`; uploaded files are stored under `backend/data/uploads`. Both are local persistent data and should be backed up. Do not put real student records in an unprotected development environment.
 
 ## Current capability status
 
@@ -45,7 +39,7 @@ The frontend on port 4173 calls the backend on port 8000; the backend must also 
 - The AI Tutor supports general educational questions without uploaded notes and a selected-source mode for owned personal materials or authorized classroom text resources. Students can paste notes or upload PDF, DOCX, TXT, Markdown, JPEG, PNG, or WEBP resources directly from the Tutor page. Text documents are extracted locally; images and scanned PDFs require explicit consent and Gemini multimodal extraction. Extraction failures are shown and the resource is not saved. Source selection and permissions are enforced by the backend.
 - Practice records answers, reasoning and optional confidence. The UIE derives cautious evidence levels and may request diagnostic or delayed-recall checks. These are experimental learning signals, not diagnoses or guaranteed measures of mastery.
 - Classroom basics include teacher-owned classrooms and joining codes, text resources, assignments, student submissions and teacher feedback. AI quiz generation, classroom-wide analytics, private help-request workflows, and classroom file uploads are not implemented.
-- Optional browser speech input/output depends on browser/device support and may involve vendor processing. After enabling Voice input in Accessibility settings, Dictate controls are available for the Tutor and editable text areas across student and teacher workflows; recognized words can be reviewed and edited before normal submission. Microphone permission is requested only after the user selects Dictate, and typing remains available if permission or browser support is unavailable. Spoken playback can read Tutor replies, practice questions and feedback, classroom resources and assignments, and teacher submission reviews when enabled in Preferences. Real microphone capture has not been tested on target devices. Verified ISL content, sign recognition, and generated visual lessons are not implemented.
+- Optional browser speech input/output depends on browser/device support and may involve vendor processing. Typed interaction remains available. Verified ISL content, sign recognition, and generated visual lessons are not implemented.
 - Not yet deployed: production hosting, managed database, TLS/domain configuration, production secret management, backups, and email verification/password recovery.
 
 The current frontend uses real backend APIs and contains no seeded sample student progress. Unavailable AI requests report errors rather than displaying fabricated answers. The public landing page contains explicitly labelled illustrations, not live learner data.

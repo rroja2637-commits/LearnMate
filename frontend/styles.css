@@ -295,9 +295,6 @@ input:focus, select:focus, textarea:focus { border-color: #9389df !important; bo
 .file-picker input { max-width: 100%; font-size: 9px; }
 .file-picker span { color: #8a929d; font-size: 8px; font-weight: 500; }
 .help-text { margin: 8px 0; color: #8b949e; font-size: 8px; line-height: 1.55; }
-.dictation-controls { display: grid; justify-items: start; gap: 4px; margin-top: 6px; }
-.dictation-status { min-height: 1.4em; font-size: 11px; line-height: 1.45; }
-[data-dictation-button][aria-pressed="true"] { border-color: var(--primary); color: var(--primary-dark); }
 .empty-state { padding: 21px 12px; color: #7e8995; text-align: center; font-size: 10px; line-height: 1.65; }
 .empty-state b { display: block; margin-top: 9px; color: #53606d; font-size: 11px; }
 .empty-state p { margin: 7px auto 0; max-width: 290px; }
@@ -348,8 +345,6 @@ input:focus, select:focus, textarea:focus { border-color: #9389df !important; bo
 .tutor-form .button { min-height: 38px; }
 .tutor-submit-actions { display: grid; gap: 7px; flex: 0 0 auto; }
 .chat-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.speech-controls { align-items: center; }
-.speech-status { flex: 1 0 100%; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .preferences-form { display: grid; gap: 18px; }
 .preference-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .preference-group { min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--line); border-radius: 9px; }

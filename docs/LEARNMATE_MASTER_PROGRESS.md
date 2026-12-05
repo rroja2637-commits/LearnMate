@@ -1,18 +1,5 @@
 # LearnMate Master Progress
 
-## Landing and auth visibility — 2026-12-05
-- Reproduced the navigation bug: if the landing page was scrolled to its footer, clicking Get Started hid the landing content but retained the old scroll offset, making the registration form render above the viewport.
-- Added a post-layout scroll-to-top for auth, onboarding, workspace, and panel transitions. Cache-busted the frontend asset URLs so open browsers fetch the update.
-- Improved the narrow responsive hero so the robot is visible in the first viewport on the integrated 648px layout and appears before the copy on phone widths.
-- Browser-verified signed-out reload from the bottom restores the landing hero at scroll 0; Get Started remains on the visible registration form after one second; Login/Register switching is stable. Port 8000 serves the app and API; port 4173 was unavailable initially, then a Python static frontend server was started and its page/API connectivity were verified.
-- Backend tests: 41 passed; JavaScript syntax and Python compilation passed. No auth submission or data changes were made.
-
-## Speech-to-Text — 2026-12-05
-- Dictation now works across the Tutor and editable text areas used in student and teacher workflows, rather than only the Tutor input. It stays optional under Accessibility settings, requests microphone access only after a click, appends recognized final text, and keeps fields editable for review and correction.
-- Added clear states for insecure pages, unsupported browsers/languages, permission denial, missing microphones, no speech, network/service failures, and synchronous start/stop errors. Typing remains available; active dictation stops when switching fields/screens, signing out, hiding the page, closing a form, or opting out.
-- Verified with mocked browser recognition events: transcript append and input event, field switching, navigation stop, opt-out stop, permission-denial guidance, unsupported-browser fallback, and dynamically added textareas. No audio was captured and no API or Gemini calls were made.
-- Validation: JavaScript syntax passed, backend suite `41 passed`, Python compilation passed, and `/api/health` returned `{"status":"ok"}`. Actual microphone capture and permission prompts remain untested on target devices.
-
 ## Existing functionality discovered
 - FastAPI backend with auth, subjects, materials, AI, UIE.
 - SQLite database with full schema.

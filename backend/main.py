@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from backend import adaptive, database, uie
+from backend import adaptive, database, teacher_routes, teacher_service, uie
 from backend.ai import AIServiceError, extract_material_text, generate_json
 from backend.config import (
     ALLOWED_ORIGINS,
@@ -3021,14 +3021,29 @@ def require_teacher(user: User) -> None:
 @app.post("/api/classrooms", status_code=201)
 def create_classroom(payload: ClassroomRequest, user: User) -> dict:
     require_teacher(user)
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Classroom name cannot be blank.")
     cid = str(uuid.uuid4())
     now = iso_now()
     with database.connect() as connection:
         connection.execute(
             "INSERT INTO classrooms(id, teacher_id, name, description, subject, created_at) VALUES (?,?,?,?,?,?)",
-            (cid, user["id"], payload.name, payload.description, payload.subject, now),
+            (cid, user["id"], name, payload.description.strip(), payload.subject.strip(), now),
         )
-    return {"id": cid, "name": payload.name}
+        code = teacher_service.generate_unique_invitation_code(connection)
+        connection.execute(
+            "INSERT INTO classroom_invitations(id, classroom_id, code, created_by, created_at) VALUES (?,?,?,?,?)",
+            (str(uuid.uuid4()), cid, code, user["id"], now),
+        )
+    return {
+        "id": cid,
+        "name": name,
+        "subject": payload.subject.strip(),
+        "description": payload.description.strip(),
+        "invitation_code": code,
+        "created_at": now,
+    }
 
 
 @app.get("/api/classrooms")
@@ -3039,32 +3054,42 @@ def list_classrooms(user: User) -> list[dict]:
                 "SELECT * FROM classrooms WHERE teacher_id = ? AND archived = 0 ORDER BY created_at DESC",
                 (user["id"],),
             ).fetchall()
+            return [
+                {**dict(r), **teacher_service._classroom_summary_stats(connection, r["id"])}
+                for r in rows
+            ]
         else:
             rows = connection.execute(
                 """SELECT c.* FROM classrooms c JOIN classroom_memberships m ON m.classroom_id=c.id
                    WHERE m.student_id = ? AND c.archived = 0 ORDER BY c.created_at DESC""",
                 (user["id"],),
             ).fetchall()
-    return [dict(r) for r in rows]
+            return [dict(r) for r in rows]
 
 
 @app.post("/api/classrooms/{classroom_id}/invitations", status_code=201)
-def create_invitation(classroom_id: str, user: User) -> dict:
+def create_invitation(classroom_id: str, user: User, rotate: bool = Query(default=False)) -> dict:
     require_teacher(user)
     with database.connect() as connection:
         c = connection.execute(
-            "SELECT id FROM classrooms WHERE id = ? AND teacher_id = ?", (classroom_id, user["id"])
+            "SELECT id FROM classrooms WHERE id = ? AND teacher_id = ? AND archived = 0",
+            (classroom_id, user["id"]),
         ).fetchone()
         if not c:
             raise HTTPException(status_code=404, detail="Classroom not found.")
-        code = str(uuid.uuid4()).replace("-", "")[:8].upper()
+        if rotate:
+            connection.execute(
+                "UPDATE classroom_invitations SET revoked = 1 WHERE classroom_id = ?",
+                (classroom_id,),
+            )
+        code = teacher_service.generate_unique_invitation_code(connection)
         iid = str(uuid.uuid4())
         now = iso_now()
         connection.execute(
             "INSERT INTO classroom_invitations(id, classroom_id, code, created_by, created_at) VALUES (?,?,?,?,?)",
             (iid, classroom_id, code, user["id"], now),
         )
-    return {"code": code}
+    return {"id": iid, "code": code}
 
 
 @app.post("/api/classrooms/join")
@@ -3119,7 +3144,8 @@ def list_classroom_resources(classroom_id: str, user: User) -> list[dict]:
         require_classroom_member(connection, classroom_id, user)
         rows = connection.execute(
             """
-            SELECT id, classroom_id, title, content, created_at
+            SELECT id, classroom_id, title, content, resource_type,
+                   original_filename, media_type, size_bytes, created_at
             FROM classroom_resources WHERE classroom_id = ?
             ORDER BY created_at DESC
             """,
@@ -3303,6 +3329,8 @@ def review_assignment_submission(submission_id: str, payload: AssignmentFeedback
         ).fetchone()
     return dict(row)
 
+
+app.include_router(teacher_routes.router)
 
 app.mount(
     "/",
