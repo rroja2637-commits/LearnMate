@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from backend import adaptive, database, teacher_routes, teacher_service, uie
+from backend import adaptive, database, multilingual, teacher_routes, teacher_service, uie
 from backend.ai import AIServiceError, extract_material_text, generate_json
 from backend.config import (
     ALLOWED_ORIGINS,
@@ -104,7 +104,7 @@ class QuestionSetRequest(BaseModel):
     question_type: Literal[
         "mcq", "short_answer", "long_answer", "descriptive", "problem_solving"
     ] = "mcq"
-    language: str = Field(default="English", min_length=2, max_length=50)
+    language: str | None = Field(default=None, min_length=2, max_length=60)
     count: int = Field(default=1, ge=1, le=3)
     is_delayed_recall: bool = False
 
@@ -112,7 +112,7 @@ class QuestionSetRequest(BaseModel):
 class AnswerRequest(BaseModel):
     answer: str = Field(min_length=1, max_length=20_000)
     response_ms: int = Field(ge=0, le=3_600_000)
-    language: str = Field(default="English", min_length=2, max_length=50)
+    language: str | None = Field(default=None, min_length=2, max_length=60)
     confidence: Literal["low", "medium", "high"] | None = None
     reasoning: str = Field(default="", max_length=20_000)
     is_delayed_recall: bool = False
@@ -121,7 +121,7 @@ class AnswerRequest(BaseModel):
 class DiagnosticStepAnswerRequest(BaseModel):
     answer: str = Field(min_length=1, max_length=20_000)
     response_ms: int = Field(ge=0, le=3_600_000)
-    language: str = Field(default="English", min_length=2, max_length=50)
+    language: str | None = Field(default=None, min_length=2, max_length=60)
     confidence: Literal["low", "medium", "high"] | None = None
     reasoning: str = Field(default="", max_length=20_000)
 
@@ -147,11 +147,16 @@ LanguageTag = Literal[
 
 class TutorMessageRequest(BaseModel):
     message: str = Field(min_length=1, max_length=8_000)
-    language: str = Field(default="English", min_length=2, max_length=50)
+    language: str | None = Field(default=None, min_length=2, max_length=60)
     simple_language: bool = False
     learning_styles: list[LearningStyle] = Field(
         default_factory=lambda: ["step_by_step"], min_length=1, max_length=2
     )
+
+
+class StudentLanguageRequest(BaseModel):
+    language: str = Field(min_length=2, max_length=60)
+    sync_input_language: bool = False
 
 
 class CommunicationPreferencesRequest(BaseModel):
@@ -442,7 +447,61 @@ def update_communication_preferences(
     payload: CommunicationPreferencesRequest, user: User
 ) -> dict:
     with database.connect() as connection:
-        return _upsert_communication_preferences(connection, user["id"], payload)
+        saved = _upsert_communication_preferences(connection, user["id"], payload)
+        if user.get("role") == "student":
+            lang_spec = multilingual.resolve_language(payload.output_language)
+            connection.execute(
+                """
+                INSERT INTO student_profiles(
+                    user_id, preferred_language, onboarding_completed, onboarding_skipped, updated_at
+                ) VALUES (?, ?, 0, 0, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    preferred_language = excluded.preferred_language,
+                    updated_at = excluded.updated_at
+                """,
+                (user["id"], lang_spec.name, iso_now()),
+            )
+        return saved
+
+
+@app.get("/api/languages")
+def get_supported_languages() -> list[dict[str, str]]:
+    return multilingual.list_supported_languages()
+
+
+@app.get("/api/student/language")
+def get_student_language(user: User) -> dict[str, str]:
+    with database.connect() as connection:
+        spec = multilingual.get_user_preferred_language(connection, user["id"])
+    return {
+        "preferred_language": spec.name,
+        "language_tag": spec.tag,
+        "native_name": spec.native_name,
+        "display_name": spec.display_name,
+        "direction": spec.direction,
+    }
+
+
+@app.put("/api/student/language")
+def update_student_language(payload: StudentLanguageRequest, user: User) -> dict[str, str]:
+    try:
+        with database.connect() as connection:
+            spec = multilingual.save_user_preferred_language(
+                connection,
+                user["id"],
+                payload.language,
+                user_role=user.get("role", "student"),
+                sync_input_language=payload.sync_input_language,
+            )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return {
+        "preferred_language": spec.name,
+        "language_tag": spec.tag,
+        "native_name": spec.native_name,
+        "display_name": spec.display_name,
+        "direction": spec.direction,
+    }
 
 
 @app.post("/api/auth/logout")
@@ -1064,6 +1123,9 @@ def send_tutor_message(
     is_general = conversation_id.startswith("general:")
     stored_id = conversation_id[len("general:"):] if is_general else conversation_id
     with database.connect() as connection:
+        target_language = multilingual.resolve_effective_language(
+            connection, user["id"], payload.language
+        )
         if is_general:
             conversation = connection.execute(
                 """
@@ -1150,45 +1212,24 @@ def send_tutor_message(
                 "topic_name": conversation["topic_name"],
                 "topic_description": conversation["topic_description"],
             }
-    tutor_instructions = (
-        "You are a patient learning companion. Explain concepts in simple language, ask "
-        "guiding questions, and adapt explanations to the learner's prior answers. Use the "
-        "provided notes when relevant. If notes are absent or do not answer the question, "
-        "you may use general educational knowledge, but clearly say when the explanation "
-        "is based on general knowledge rather than the uploaded material. Never invent "
-        "document citations. Reply in the requested language. Return JSON with 'answer' and "
-        "'follow_up_question'."
+    result = multilingual.generate_tutor_response(
+        learning_mode="study_material" if materials else "general_ai_learning",
+        subject_name=tutor_context["subject_name"],
+        topic_name=tutor_context["topic_name"],
+        topic_description=tutor_context["topic_description"],
+        study_notes=[
+            {"title": row["title"], "text": row["extracted_text"][:20_000]}
+            for row in materials
+        ],
+        recent_conversation=[dict(row) for row in reversed(history)],
+        student_message=payload.message.strip(),
+        target_language=target_language,
+        simple_language=payload.simple_language,
+        learning_styles=payload.learning_styles,
+        ai_caller=request_ai_json,
     )
-    if payload.simple_language:
-        tutor_instructions += " Prefer short sentences and define technical terms."
-    if "step_by_step" in payload.learning_styles:
-        tutor_instructions += " Explain reasoning as clear, ordered steps."
-    if "interactive" in payload.learning_styles:
-        tutor_instructions += " Ask one focused check-for-understanding question when appropriate."
-    result = request_ai_json(
-        tutor_instructions,
-        {
-            "learning_mode": (
-                "study_material"
-                if materials
-                else "general_ai_learning"
-            ),
-            "subject": tutor_context["subject_name"],
-            "topic": {
-                "name": tutor_context["topic_name"],
-                "description": tutor_context["topic_description"],
-            },
-            "study_notes": [
-                {"title": row["title"], "text": row["extracted_text"][:20_000]}
-                for row in materials
-            ],
-            "recent_conversation": [dict(row) for row in reversed(history)],
-            "student_message": payload.message.strip(),
-            "language": payload.language,
-        },
-    )
-    answer = str(result.get("answer", "")).strip()
-    follow_up = str(result.get("follow_up_question", "")).strip()
+    answer = result["answer"]
+    follow_up = result["follow_up_question"]
     if not answer:
         raise HTTPException(status_code=502, detail="The AI returned an empty explanation.")
     now = iso_now()
@@ -1239,6 +1280,10 @@ def send_tutor_message(
             "created_at": now,
         },
         "follow_up_question": follow_up[:4000],
+        "response_language": target_language.name,
+        "language_tag": target_language.tag,
+        "text_direction": target_language.direction,
+        "detected_input_language": result["detected_input_language"],
     }
 
 
@@ -1247,6 +1292,9 @@ def generate_questions(
     topic_id: str, payload: QuestionSetRequest, user: User
 ) -> dict:
     with database.connect() as connection:
+        target_language = multilingual.resolve_effective_language(
+            connection, user["id"], payload.language
+        ).name
         topic, materials = owned_topic_materials(connection, topic_id, user["id"])
         session = connection.execute(
             """
@@ -1291,7 +1339,7 @@ def generate_questions(
             "topic": {"name": topic["name"], "description": topic["description"]},
             "materials": material_context,
             "question_type": payload.question_type,
-            "language": payload.language,
+            "language": target_language,
             "difficulty": performance["next_difficulty"],
             "requested_count": payload.count,
             "is_delayed_recall": payload.is_delayed_recall,
@@ -2023,6 +2071,10 @@ def submit_answer(
     assessment_id: str, payload: AnswerRequest, user: User
 ) -> dict:
     assessment, source_notes = _load_owned_assessment_and_source(assessment_id, user["id"])
+    with database.connect() as connection:
+        target_language = multilingual.resolve_effective_language(
+            connection, user["id"], payload.language
+        ).name
     return _evaluate_initial_submission(
         user=user,
         assessment=assessment,
@@ -2031,7 +2083,7 @@ def submit_answer(
         reasoning=payload.reasoning,
         confidence=payload.confidence,
         response_ms=payload.response_ms,
-        language=payload.language,
+        language=target_language,
         is_delayed_recall=bool(payload.is_delayed_recall or assessment["is_delayed_recall"]),
     )
 
@@ -2481,6 +2533,9 @@ def submit_diagnostic_step_answer(
         )
     now = iso_now()
     with database.connect() as connection:
+        target_language = multilingual.resolve_effective_language(
+            connection, user["id"], payload.language
+        ).name
         connection.execute(
             """
             UPDATE diagnostic_steps
@@ -2497,7 +2552,7 @@ def submit_diagnostic_step_answer(
                 payload.answer.strip(),
                 payload.reasoning.strip(),
                 payload.confidence,
-                payload.language,
+                target_language,
                 payload.response_ms,
                 now,
                 step_id,
@@ -2838,6 +2893,7 @@ def save_onboarding(payload: OnboardingRequest, user: User) -> dict:
     subjects = _clean_string_list(payload.subjects)
     learning_goals = _clean_string_list(payload.learning_goals)
     learning_preferences = _clean_string_list(payload.learning_preferences)
+    preferred_lang = multilingual.resolve_language(payload.preferred_language).name
     with database.connect() as connection:
         connection.execute(
             """
@@ -2864,7 +2920,7 @@ def save_onboarding(payload: OnboardingRequest, user: User) -> dict:
                 json.dumps(subjects),
                 payload.interests.strip(),
                 json.dumps(learning_goals),
-                payload.preferred_language.strip(),
+                preferred_lang,
                 json.dumps(learning_preferences),
                 payload.study_availability.strip(),
                 now,
@@ -3151,7 +3207,24 @@ def list_classroom_resources(classroom_id: str, user: User) -> list[dict]:
             """,
             (classroom_id,),
         ).fetchall()
-    return [dict(row) for row in rows]
+    result: list[dict] = []
+    is_student = user.get("role") != "teacher"
+    for row in rows:
+        item = dict(row)
+        media_type = (item.get("media_type") or "").lower()
+        filename = (item.get("original_filename") or "").lower()
+        is_pdf = "pdf" in media_type or filename.endswith(".pdf")
+        item["is_pdf"] = is_pdf
+        if item.get("resource_type") == "file":
+            base_url = f"/api/classrooms/{classroom_id}/resources/{item['id']}/download"
+            item["preview_url"] = f"{base_url}?preview=true"
+            item["download_url"] = base_url
+        if is_student and is_pdf:
+            # Never expose raw extracted PDF text in student resource listing;
+            # keep extracted text stored internally for AI quiz, explanation, and tutor features.
+            item["content"] = ""
+        result.append(item)
+    return result
 
 
 @app.post("/api/classrooms/{classroom_id}/resources", status_code=201)

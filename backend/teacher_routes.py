@@ -7,7 +7,7 @@ from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, 
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from backend import database, materials, teacher_service
+from backend import database, materials, multilingual, teacher_service
 from backend.ai import AIServiceError
 
 router = APIRouter(prefix="/api", tags=["teacher"])
@@ -82,19 +82,19 @@ class QuizAttemptAnswerInput(BaseModel):
 
 class QuizAttemptSubmitRequest(BaseModel):
     answers: list[QuizAttemptAnswerInput] = Field(min_length=1)
-    language: str = Field(default="English", min_length=2, max_length=50)
+    language: str | None = Field(default=None, min_length=2, max_length=60)
 
 
 class RemediationPracticeSubmitRequest(BaseModel):
     question_id: str
     answer: str = Field(min_length=1, max_length=20_000)
     reasoning: str = Field(default="", max_length=20_000)
-    language: str = Field(default="English", min_length=2, max_length=50)
+    language: str | None = Field(default=None, min_length=2, max_length=60)
 
 
 class ReassessmentSubmitRequest(BaseModel):
     answers: list[QuizAttemptAnswerInput] = Field(min_length=1)
-    language: str = Field(default="English", min_length=2, max_length=50)
+    language: str | None = Field(default=None, min_length=2, max_length=60)
 
 
 class AlertActionRequest(BaseModel):
@@ -102,7 +102,12 @@ class AlertActionRequest(BaseModel):
 
 
 class ImproveMoreRequest(BaseModel):
-    language: str = Field(default="English", min_length=2, max_length=50)
+    language: str | None = Field(default=None, min_length=2, max_length=60)
+
+
+class ExplainResourceRequest(BaseModel):
+    language: str | None = Field(default=None, min_length=2, max_length=60)
+    question: str | None = Field(default=None, max_length=2000)
 
 
 # ==================== TEACHER OVERVIEW & CLASSROOMS ====================
@@ -281,18 +286,54 @@ def download_classroom_resource(
         if file_path.exists():
             disposition = "inline" if preview else "attachment"
             filename = row["original_filename"] or f"{row['title']}{file_path.suffix}"
+            media_type = materials.material_media_type(filename, row["media_type"])
             return FileResponse(
                 path=file_path,
-                media_type=row["media_type"] or "application/octet-stream",
+                media_type=media_type,
                 filename=filename,
                 content_disposition_type=disposition,
             )
+
+    is_pdf = "pdf" in (row["media_type"] or "").lower() or (row["original_filename"] or "").lower().endswith(".pdf")
+    if is_pdf:
+        raise HTTPException(status_code=404, detail="Original PDF file is not available.")
 
     safe_name = (row["original_filename"] or f"{row['title']}.txt").replace('"', "")
     disposition = "inline" if preview else f'attachment; filename="{safe_name}"'
     return PlainTextResponse(
         content=row["content"] or "",
         headers={"Content-Disposition": disposition},
+    )
+
+
+@router.post("/classrooms/{classroom_id}/resources/{resource_id}/explain")
+def explain_classroom_resource_endpoint(
+    classroom_id: str,
+    resource_id: str,
+    user: UserDep,
+    payload: ExplainResourceRequest = Body(default_factory=ExplainResourceRequest),
+) -> dict[str, Any]:
+    with database.connect() as connection:
+        teacher_service.require_classroom_access(connection, classroom_id, user)
+        row = connection.execute(
+            """
+            SELECT id, title, content, resource_type, original_filename, media_type
+            FROM classroom_resources
+            WHERE id = ? AND classroom_id = ?
+            """,
+            (resource_id, classroom_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Classroom study material not found.")
+        target_language = multilingual.resolve_effective_language(
+            connection, user["id"], payload.language
+        )
+    return multilingual.explain_classroom_resource(
+        title=row["title"],
+        extracted_text=row["content"] or "",
+        question=payload.question,
+        target_language=target_language,
+        ai_caller=_call_ai_json,
     )
 
 
@@ -662,7 +703,11 @@ def list_classroom_quizzes(classroom_id: str, user: UserDep) -> list[dict[str, A
 
 
 @router.get("/quizzes/{quiz_id}")
-def get_quiz_for_member(quiz_id: str, user: UserDep) -> dict[str, Any]:
+def get_quiz_for_member(
+    quiz_id: str,
+    user: UserDep,
+    language: str | None = Query(default=None),
+) -> dict[str, Any]:
     with database.connect() as connection:
         quiz = connection.execute(
             "SELECT * FROM classroom_quizzes WHERE id = ?", (quiz_id,)
@@ -678,6 +723,15 @@ def get_quiz_for_member(quiz_id: str, user: UserDep) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail="Quiz not found.")
         payload = teacher_service.serialize_quiz(
             connection, quiz, include_questions=True, include_answer_key=False
+        )
+        target_language = multilingual.resolve_effective_language(
+            connection, user["id"], language
+        )
+        payload = multilingual.localize_classroom_quiz(
+            connection,
+            payload,
+            target_language,
+            ai_caller=_call_ai_json,
         )
         attempts = connection.execute(
             """

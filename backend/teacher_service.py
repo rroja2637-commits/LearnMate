@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 from fastapi import HTTPException
 
-from backend import materials
+from backend import materials, multilingual
 
 
 def iso_now() -> str:
@@ -940,6 +940,20 @@ def _serialize_remediation_session(
 ) -> dict[str, Any]:
     practice = json.loads(row["practice_questions_json"] or "[]")
     reassessment = json.loads(row["reassessment_questions_json"] or "[]")
+    row_keys = set(row.keys())
+    lang_name = row["language"] if "language" in row_keys and row["language"] else "English"
+    lang_spec = multilingual.resolve_language(lang_name)
+    learning_gap_explanation = (
+        row["learning_gap_explanation"] if "learning_gap_explanation" in row_keys else ""
+    )
+    concept_revision = (
+        json.loads(row["concept_revision_json"] or "[]")
+        if "concept_revision_json" in row_keys
+        else []
+    )
+    reassessment_instructions = (
+        row["reassessment_instructions"] if "reassessment_instructions" in row_keys else ""
+    )
     if not include_answer_keys:
         sanitized_practice = []
         for q in practice:
@@ -966,8 +980,14 @@ def _serialize_remediation_session(
         "quiz_attempt_id": row["quiz_attempt_id"],
         "student_id": row["student_id"],
         "session_mode": row["session_mode"],
+        "language": lang_spec.name,
+        "language_tag": lang_spec.tag,
+        "text_direction": lang_spec.direction,
         "weak_concepts": json.loads(row["weak_concepts_json"] or "[]"),
         "explanation_text": row["explanation_text"],
+        "learning_gap_explanation": learning_gap_explanation,
+        "concept_revision": concept_revision,
+        "reassessment_instructions": reassessment_instructions,
         "material_examples": json.loads(row["material_examples_json"] or "[]"),
         "practice_questions": practice,
         "reassessment_questions": reassessment,
@@ -993,7 +1013,7 @@ def _create_learning_support_session(
     student_id: str,
     session_mode: str,
     target_concepts: list[str],
-    language: str,
+    language: str | None,
     ai_caller: Callable[[str, dict[str, Any]], dict[str, Any]],
 ) -> dict[str, Any]:
     resource_ids = json.loads(quiz["resource_ids_json"] or "[]")
@@ -1003,29 +1023,16 @@ def _create_learning_support_session(
     concepts = list(dict.fromkeys(c.strip() for c in target_concepts if c.strip()))
     if not concepts:
         concepts = [quiz["topic"]]
+    lang_spec = multilingual.resolve_effective_language(connection, student_id, language)
 
-    mode_prompt = (
-        "The student scored below the passing mark on a classroom quiz. Provide personalized remediation: "
-        "explain the difficult concepts in clear, simpler language, include concrete examples grounded in the "
-        "classroom study materials, and create 2 targeted practice questions."
-        if session_mode == "remediation"
-        else "The student passed the quiz and clicked 'I want to improve more'. Provide deeper enrichment: "
-        "clarify subtle connections in simple language, share rich examples from the classroom study materials, "
-        "and create 2 stretch application practice questions."
-    )
-    ai_res = ai_caller(
-        f"{mode_prompt} Return JSON with: 'explanation_text' (string), 'material_examples' (array of 2-3 strings), "
-        "and 'practice_questions' (array of 2 objects with 'concept', 'question', 'question_type' "
-        "('mcq'|'short_answer'|'problem_solving'), 'options' (4 choices if mcq else []), 'expected_answer', 'explanation'). "
-        "Ground all explanations and examples in the provided classroom study materials. Use the requested language.",
-        {
-            "quiz_title": quiz["title"],
-            "topic": quiz["topic"],
-            "target_concepts": concepts,
-            "session_mode": session_mode,
-            "study_materials": materials_ctx,
-            "language": language,
-        },
+    ai_res = multilingual.generate_remediation_content(
+        quiz_title=quiz["title"],
+        quiz_topic=quiz["topic"],
+        target_concepts=concepts,
+        session_mode=session_mode,
+        materials_ctx=materials_ctx,
+        target_language=lang_spec,
+        ai_caller=ai_caller,
     )
 
     explanation_text = str(ai_res.get("explanation_text", "")).strip()
@@ -1034,6 +1041,14 @@ def _create_learning_support_session(
             status_code=502,
             detail="AI returned an incomplete remediation explanation.",
         )
+    learning_gap_explanation = str(ai_res.get("learning_gap_explanation") or "").strip()[:4000]
+    raw_revision = ai_res.get("concept_revision")
+    concept_revision = (
+        [str(item).strip()[:800] for item in raw_revision if str(item).strip()][:6]
+        if isinstance(raw_revision, list)
+        else []
+    )
+    reassessment_instructions = str(ai_res.get("reassessment_instructions") or "").strip()[:2000]
     raw_examples = ai_res.get("material_examples")
     examples = (
         [str(e).strip()[:1500] for e in raw_examples if str(e).strip()][:5]
@@ -1068,6 +1083,7 @@ def _create_learning_support_session(
                     "question": q_text,
                     "question_type": q_type,
                     "options": opts,
+                    "hint": str(item.get("hint") or "").strip()[:1000],
                     "expected_answer": expected,
                     "explanation": str(item.get("explanation") or "").strip()[:4000],
                     "student_answer": None,
@@ -1091,10 +1107,11 @@ def _create_learning_support_session(
         """
         INSERT INTO classroom_remediation_sessions(
             id, classroom_id, quiz_id, quiz_attempt_id, student_id, session_mode,
-            weak_concepts_json, explanation_text, material_examples_json,
+            language, weak_concepts_json, explanation_text, learning_gap_explanation,
+            concept_revision_json, reassessment_instructions, material_examples_json,
             practice_questions_json, reassessment_questions_json, status,
             created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 'active', ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 'active', ?, ?)
         """,
         (
             session_id,
@@ -1103,8 +1120,12 @@ def _create_learning_support_session(
             attempt_id,
             student_id,
             session_mode,
+            lang_spec.name,
             json.dumps(concepts, ensure_ascii=False),
             explanation_text[:8000],
+            learning_gap_explanation,
+            json.dumps(concept_revision, ensure_ascii=False),
+            reassessment_instructions,
             json.dumps(examples, ensure_ascii=False),
             json.dumps(practice_questions, ensure_ascii=False),
             now,
@@ -1123,7 +1144,7 @@ def submit_quiz_attempt(
     quiz_id: str,
     student: dict[str, Any],
     answers: list[dict[str, Any]],
-    language: str,
+    language: str | None,
     ai_caller: Callable[[str, dict[str, Any]], dict[str, Any]],
 ) -> dict[str, Any]:
     require_student(student)
@@ -1167,57 +1188,59 @@ def submit_quiz_attempt(
             status_code=422, detail="Provide an answer for every question in the quiz."
         )
 
+    lang_spec = multilingual.resolve_effective_language(connection, student["id"], language)
     resource_ids = json.loads(quiz["resource_ids_json"] or "[]")
     materials_ctx = _load_classroom_material_context(
         connection, quiz["classroom_id"], resource_ids or None
     )
 
     eval_items = []
+    canonical_answers: dict[str, str] = {}
     for q in q_rows:
         sub = answer_by_qid[q["id"]]
-        ans_text = str(sub.get("answer", "")).strip()
-        if not ans_text:
+        raw_ans_text = str(sub.get("answer", "")).strip()
+        if not raw_ans_text:
             raise HTTPException(
                 status_code=422, detail="Answers cannot be blank."
             )
+        orig_options = json.loads(q["options_json"] or "[]")
+        ans_text = (
+            multilingual.resolve_localized_mcq_answer(
+                connection,
+                question_id=q["id"],
+                original_options=orig_options,
+                submitted_answer=raw_ans_text,
+                language_name=lang_spec.name,
+            )
+            if q["question_type"] == "mcq"
+            else raw_ans_text
+        )
+        canonical_answers[q["id"]] = ans_text
         eval_items.append(
             {
                 "question_id": q["id"],
                 "question_text": q["question_text"],
                 "question_type": q["question_type"],
-                "options": json.loads(q["options_json"] or "[]"),
+                "options": orig_options,
                 "expected_answer": q["correct_answer"],
                 "reference_explanation": q["explanation"],
                 "concept": q["concept"] or quiz["topic"],
                 "student_answer": ans_text,
+                "student_answer_display": raw_ans_text,
                 "student_reasoning": str(sub.get("reasoning", "")).strip(),
                 "confidence": sub.get("confidence"),
             }
         )
 
-    ai_eval = ai_caller(
-        "Evaluate each student quiz answer and reasoning against the expected answer and classroom study materials. "
-        "Return JSON with an 'evaluations' array containing one object per question_id with: "
-        "'question_id' (string), 'is_correct' (boolean), 'score' (number 0 to 1), "
-        "'reasoning_quality' ('missing'|'incorrect'|'weak'|'partial'|'strong'), "
-        "'feedback' (string), 'simple_explanation' (string), and 'misconceptions' (array of strings). "
-        "Use the requested language.",
-        {
-            "quiz": {"title": quiz["title"], "topic": quiz["topic"], "difficulty": quiz["difficulty"]},
-            "study_materials": materials_ctx,
-            "items": eval_items,
-            "language": language,
-        },
+    eval_by_qid, used_fallback = multilingual.evaluate_classroom_quiz_answers(
+        quiz_meta={"title": quiz["title"], "topic": quiz["topic"], "difficulty": quiz["difficulty"]},
+        materials_ctx=materials_ctx,
+        eval_items=eval_items,
+        target_language=lang_spec,
+        ai_caller=ai_caller,
     )
-
-    raw_evals = ai_eval.get("evaluations")
-    if not isinstance(raw_evals, list):
+    if not eval_by_qid:
         raise HTTPException(status_code=502, detail="AI returned an invalid quiz evaluation.")
-    eval_by_qid = {
-        str(e.get("question_id")): e
-        for e in raw_evals
-        if isinstance(e, dict) and e.get("question_id")
-    }
 
     attempt_number = (
         connection.execute(
@@ -1236,7 +1259,7 @@ def submit_quiz_attempt(
     for q in q_rows:
         qid = q["id"]
         sub = answer_by_qid[qid]
-        ans_text = str(sub.get("answer", "")).strip()
+        ans_text = canonical_answers[qid]
         reasoning_text = str(sub.get("reasoning", "")).strip()
         confidence = sub.get("confidence")
         ev = eval_by_qid.get(qid)
@@ -1267,6 +1290,8 @@ def submit_quiz_attempt(
             "Correct answer." if is_correct else "Review this concept and explanation."
         )
         simple_expl = str(ev.get("simple_explanation", "")).strip() or q["explanation"]
+        reasoning_eval = str(ev.get("reasoning_evaluation", "")).strip()[:1000]
+        example_text = str(ev.get("example", "")).strip()[:1500]
         misconceptions = [
             str(m).strip()[:400]
             for m in (ev.get("misconceptions") or [])
@@ -1293,8 +1318,10 @@ def submit_quiz_attempt(
                 "is_correct": is_correct,
                 "score": round(score, 3),
                 "reasoning_quality": r_quality,
+                "reasoning_evaluation": reasoning_eval,
                 "feedback": feedback[:4000],
                 "simple_explanation": simple_expl[:4000],
+                "example": example_text,
                 "misconceptions": misconceptions,
             }
         )
@@ -1310,8 +1337,8 @@ def submit_quiz_attempt(
         INSERT INTO classroom_quiz_attempts(
             id, quiz_id, classroom_id, student_id, attempt_number,
             score_count, total_questions, score_percentage, passed,
-            remediation_required, submitted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            remediation_required, language, submitted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             attempt_id,
@@ -1324,6 +1351,7 @@ def submit_quiz_attempt(
             score_pct,
             int(passed),
             int(remediation_required),
+            lang_spec.name,
             now,
         ),
     )
@@ -1366,7 +1394,7 @@ def submit_quiz_attempt(
             student_id=student["id"],
             session_mode="remediation",
             target_concepts=missed_concepts or [quiz["topic"]],
-            language=language,
+            language=lang_spec.name,
             ai_caller=ai_caller,
         )
 
@@ -1389,6 +1417,10 @@ def submit_quiz_attempt(
         "passed": passed,
         "remediation_required": remediation_required,
         "can_improve_more": passed,
+        "language": lang_spec.name,
+        "language_tag": lang_spec.tag,
+        "text_direction": lang_spec.direction,
+        "ai_fallback": used_fallback,
         "answers": evaluated_answers,
         "remediation_session": remediation_session,
         "submitted_at": now,
@@ -1401,7 +1433,7 @@ def start_voluntary_improvement(
     quiz_id: str,
     attempt_id: str,
     student_id: str,
-    language: str,
+    language: str | None,
     ai_caller: Callable[[str, dict[str, Any]], dict[str, Any]],
 ) -> dict[str, Any]:
     attempt = connection.execute(
@@ -1414,6 +1446,7 @@ def start_voluntary_improvement(
     if attempt is None:
         raise HTTPException(status_code=404, detail="Quiz attempt not found.")
 
+    lang_spec = multilingual.resolve_effective_language(connection, student_id, language)
     existing = connection.execute(
         """
         SELECT * FROM classroom_remediation_sessions
@@ -1423,7 +1456,9 @@ def start_voluntary_improvement(
         (attempt_id, student_id),
     ).fetchone()
     if existing and existing["status"] != "completed":
-        return _serialize_remediation_session(existing, include_answer_keys=False)
+        existing_lang = existing["language"] if "language" in existing.keys() else "English"
+        if existing_lang == lang_spec.name:
+            return _serialize_remediation_session(existing, include_answer_keys=False)
 
     quiz = connection.execute(
         "SELECT * FROM classroom_quizzes WHERE id = ?", (quiz_id,)
@@ -1450,7 +1485,7 @@ def start_voluntary_improvement(
         student_id=student_id,
         session_mode="voluntary_improvement",
         target_concepts=target_concepts,
-        language=language,
+        language=lang_spec.name,
         ai_caller=ai_caller,
     )
 
@@ -1463,7 +1498,7 @@ def submit_remediation_practice(
     question_id: str,
     answer: str,
     reasoning: str,
-    language: str,
+    language: str | None,
     ai_caller: Callable[[str, dict[str, Any]], dict[str, Any]],
 ) -> dict[str, Any]:
     row = connection.execute(
@@ -1478,22 +1513,18 @@ def submit_remediation_practice(
     if target is None:
         raise HTTPException(status_code=404, detail="Practice question not found.")
 
+    lang_spec = multilingual.resolve_effective_language(connection, student_id, language)
     materials_ctx = _load_classroom_material_context(connection, row["classroom_id"])
-    ai_eval = ai_caller(
-        "Evaluate the student's remediation practice answer and reasoning against the expected answer and "
-        "classroom study materials. Return JSON with: 'is_correct' (boolean), 'score' (0 to 1), "
-        "'reasoning_quality' ('missing'|'incorrect'|'weak'|'partial'|'strong'), "
-        "'feedback' (string), and 'simple_explanation' (string). Use the requested language.",
-        {
-            "concept": target["concept"],
-            "question": target["question"],
-            "question_type": target["question_type"],
-            "expected_answer": target["expected_answer"],
-            "student_answer": answer.strip(),
-            "student_reasoning": reasoning.strip(),
-            "study_materials": materials_ctx,
-            "language": language,
-        },
+    ai_eval = multilingual.evaluate_remediation_practice(
+        concept=target["concept"],
+        question=target["question"],
+        question_type=target["question_type"],
+        expected_answer=target["expected_answer"],
+        student_answer=answer.strip(),
+        student_reasoning=reasoning.strip(),
+        materials_ctx=materials_ctx,
+        target_language=lang_spec,
+        ai_caller=ai_caller,
     )
 
     raw_score = ai_eval.get("score")
@@ -1539,7 +1570,7 @@ def start_reassessment(
     *,
     session_id: str,
     student_id: str,
-    language: str,
+    language: str | None,
     ai_caller: Callable[[str, dict[str, Any]], dict[str, Any]],
 ) -> dict[str, Any]:
     row = connection.execute(
@@ -1549,24 +1580,21 @@ def start_reassessment(
     if row is None:
         raise HTTPException(status_code=404, detail="Remediation session not found.")
 
+    lang_spec = multilingual.resolve_effective_language(connection, student_id, language)
     existing_reassess = json.loads(row["reassessment_questions_json"] or "[]")
     if existing_reassess and row["status"] == "reassessment_ready":
         return _serialize_remediation_session(row, include_answer_keys=False)
 
     weak_concepts = json.loads(row["weak_concepts_json"] or "[]")
     materials_ctx = _load_classroom_material_context(connection, row["classroom_id"])
-    ai_res = ai_caller(
-        "Generate 2 fresh reassessment questions grounded in the classroom study materials to verify whether "
-        "the student now understands the target concepts. Return JSON with 'questions' array; each item has "
-        "'concept', 'question', 'question_type' ('mcq'|'short_answer'|'problem_solving'), "
-        "'options' (4 options if mcq else []), 'expected_answer', and 'explanation'. Use the requested language.",
-        {
-            "target_concepts": weak_concepts,
-            "study_materials": materials_ctx,
-            "language": language,
-        },
+    ai_res = multilingual.generate_reassessment_questions(
+        weak_concepts=weak_concepts,
+        materials_ctx=materials_ctx,
+        target_language=lang_spec,
+        ai_caller=ai_caller,
     )
     raw_qs = ai_res.get("questions")
+    reassess_instructions = str(ai_res.get("reassessment_instructions") or "").strip()[:2000]
     reassess_qs: list[dict[str, Any]] = []
     if isinstance(raw_qs, list):
         for item in raw_qs[:3]:
@@ -1607,10 +1635,19 @@ def start_reassessment(
     connection.execute(
         """
         UPDATE classroom_remediation_sessions
-        SET reassessment_questions_json = ?, status = 'reassessment_ready', updated_at = ?
+        SET reassessment_questions_json = ?,
+            reassessment_instructions = CASE WHEN ? != '' THEN ? ELSE reassessment_instructions END,
+            status = 'reassessment_ready',
+            updated_at = ?
         WHERE id = ?
         """,
-        (json.dumps(reassess_qs, ensure_ascii=False), now, session_id),
+        (
+            json.dumps(reassess_qs, ensure_ascii=False),
+            reassess_instructions,
+            reassess_instructions,
+            now,
+            session_id,
+        ),
     )
     updated = connection.execute(
         "SELECT * FROM classroom_remediation_sessions WHERE id = ?", (session_id,)
@@ -1624,7 +1661,7 @@ def submit_reassessment(
     session_id: str,
     student_id: str,
     answers: list[dict[str, Any]],
-    language: str,
+    language: str | None,
     ai_caller: Callable[[str, dict[str, Any]], dict[str, Any]],
 ) -> dict[str, Any]:
     row = connection.execute(
@@ -1642,6 +1679,7 @@ def submit_reassessment(
     if any(q["id"] not in ans_map for q in reassess_qs):
         raise HTTPException(status_code=422, detail="Answer every reassessment question.")
 
+    lang_spec = multilingual.resolve_effective_language(connection, student_id, language)
     materials_ctx = _load_classroom_material_context(connection, row["classroom_id"])
     items = [
         {
@@ -1655,11 +1693,11 @@ def submit_reassessment(
         }
         for q in reassess_qs
     ]
-    ai_eval = ai_caller(
-        "Evaluate the student's reassessment answers and reasoning against the expected answers and classroom "
-        "study materials. Return JSON with 'evaluations': array of {question_id, is_correct, score (0 to 1), "
-        "feedback, simple_explanation}. Use the requested language.",
-        {"items": items, "study_materials": materials_ctx, "language": language},
+    ai_eval = multilingual.evaluate_reassessment_answers(
+        items=items,
+        materials_ctx=materials_ctx,
+        target_language=lang_spec,
+        ai_caller=ai_caller,
     )
     raw_evals = ai_eval.get("evaluations")
     if not isinstance(raw_evals, list):

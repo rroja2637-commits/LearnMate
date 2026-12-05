@@ -83,6 +83,10 @@
         <button class="nav-link" data-screen="teacher-alerts" type="button">Student Alerts <span id="teacher-alerts-badge" class="teacher-nav-badge" hidden>0</span></button>
         <button class="nav-link" data-screen="accessibility" type="button">Preferences</button>
       </nav>
+      <label id="student-language-control" class="header-lang-control" hidden>
+        <span class="sr-only">Preferred language</span>
+        <select id="student-preferred-language" aria-label="Preferred language"></select>
+      </label>
       <small id="header-ai-status" aria-live="polite">Checking AI status…</small>
       <span id="user-label" class="user-label"></span>
       <button id="logout-button" class="button button-secondary" type="button">Sign out</button>
@@ -1048,7 +1052,7 @@
                 </form>
               </div>
             </section>
-            <section class="surface-card tutor-card"><div id="tutor-thread" class="tutor-thread" aria-live="polite"><div class="empty-state"><span class="empty-icon">✦</span><p>Choose general questions or a topic and start a conversation.</p></div></div><form id="tutor-form" class="tutor-form"><label class="sr-only" for="tutor-input">Ask your study companion</label><textarea id="tutor-input" rows="2" maxlength="8000" placeholder="Ask a question about this topic…" required></textarea><div class="tutor-submit-actions"><button id="tutor-mic" class="button button-secondary" type="button" aria-pressed="false">Dictate</button><button class="button button-primary" type="submit">Send <span aria-hidden="true">↑</span></button></div></form><p id="voice-input-status" class="help-text" role="status">Voice dictation is optional. Your browser may process voice input online; LearnMate does not store raw audio.</p><p id="speech-status" class="help-text" role="status" hidden></p><p class="help-text">When uploaded notes are absent or do not cover a question, the tutor may use general knowledge and will identify that basis. AI explanations can still be wrong; check important details.</p></section>
+            <section class="surface-card tutor-card"><div id="tutor-thread" class="tutor-thread" aria-live="polite"><div class="empty-state"><span class="empty-icon">✦</span><p>Choose general questions or a topic and start a conversation.</p></div></div><div id="tutor-send-error" class="form-message" role="alert" hidden></div><form id="tutor-form" class="tutor-form"><label class="sr-only" for="tutor-input">Ask your study companion</label><textarea id="tutor-input" rows="2" maxlength="8000" placeholder="Ask a question about this topic…" required></textarea><div class="tutor-submit-actions"><button id="tutor-mic" class="button button-secondary" type="button" aria-pressed="false">Dictate</button><button id="tutor-send-button" class="button button-primary" type="submit">Send <span aria-hidden="true">↑</span></button></div></form><p id="voice-input-status" class="help-text" role="status">Voice dictation is optional. Your browser may process voice input online; LearnMate does not store raw audio.</p><p id="speech-status" class="help-text" role="status" hidden></p><p class="help-text">When uploaded notes are absent or do not cover a question, the tutor may use general knowledge and will identify that basis. AI explanations can still be wrong; check important details.</p></section>
           </section>
 
           <section class="page-panel" data-panel="analytics" hidden>

@@ -501,3 +501,56 @@ body.high-contrast .confidence-group, body.high-contrast .evidence-cell, body.hi
 .onboarding-grid label, .onboarding-form .onboarding-section > label { margin: 0; }
 .onboarding-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
 @media (max-width: 520px) { .onboarding-actions .button { width: 100%; } }
+
+/* Multilingual support, Urdu RTL, and PDF viewer */
+.header-lang-control { display: inline-flex; align-items: center; }
+.header-lang-control select { min-height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: white; color: var(--ink); font-size: 10px; font-weight: 600; max-width: 155px; }
+.resource-actions-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.pdf-resource-header { display: flex; align-items: center; gap: 10px; }
+.pdf-file-icon { flex: 0 0 auto; display: inline-grid; place-items: center; min-width: 34px; height: 34px; padding: 0 6px; border: 1px solid #f0cfd4; border-radius: 8px; background: #fff1f3; color: #b63a4a; font-size: 9px; font-weight: 800; letter-spacing: .06em; }
+.pdf-file-meta { display: grid; gap: 2px; min-width: 0; }
+.pdf-viewer-wrap { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #f8f9fc; }
+.pdf-preview-frame { width: 100%; height: 420px; border: 0; display: block; background: white; }
+.pdf-explanation-box { margin-top: 10px; padding: 12px; border: 1px solid #d9d6f5; border-radius: 8px; background: #faf9ff; font-size: 10px; line-height: 1.65; }
+.pdf-explanation-box h4 { margin: 0 0 6px; font-size: 11px; color: var(--primary-dark); }
+.pdf-explanation-box ul { margin: 6px 0 0; padding-inline-start: 18px; }
+.remediation-hint { margin: 8px 0; padding: 8px 10px; border: 1px dashed #c8c2ef; border-radius: 6px; background: #faf9ff; font-size: 10px; color: #463c99; }
+.remediation-revision { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; background: #fff; }
+.remediation-revision h4 { margin: 0 0 6px; font-size: 10px; }
+.remediation-revision ul { margin: 0; padding-inline-start: 18px; font-size: 10px; line-height: 1.6; }
+
+body[data-text-dir="rtl"] .student-rtl-scope,
+[dir="rtl"] {
+  direction: rtl;
+  text-align: right;
+  font-family: "Noto Nastaliq Urdu", "Noto Naskh Arabic", "Jameel Noori Nastaleeq", "Segoe UI", Tahoma, Arial, sans-serif;
+}
+[dir="rtl"] .data-row,
+[dir="rtl"] .subject-choice,
+[dir="rtl"] .recommendation-row {
+  text-align: right;
+}
+[dir="rtl"] .knowledge-gaps ul,
+[dir="rtl"] .evidence-box ul,
+[dir="rtl"] .pdf-explanation-box ul,
+[dir="rtl"] .remediation-revision ul {
+  padding-left: 0;
+  padding-inline-start: 18px;
+}
+[dir="rtl"] .chat-user {
+  align-self: flex-start;
+}
+[dir="rtl"] .chat-assistant {
+  align-self: flex-end;
+}
+[dir="rtl"] .option-row,
+[dir="rtl"] .history-row,
+[dir="rtl"] .tutor-form,
+[dir="rtl"] .resource-actions-row {
+  flex-direction: row;
+}
+[dir="rtl"] textarea,
+[dir="rtl"] input[type="text"] {
+  direction: rtl;
+  text-align: right;
+}

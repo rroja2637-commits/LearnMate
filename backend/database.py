@@ -502,6 +502,13 @@ def initialize_database() -> None:
                 CHECK (onboarding_skipped IN (0, 1))
                 """
             )
+        if "preferred_language" not in student_profile_columns:
+            connection.execute(
+                """
+                ALTER TABLE student_profiles
+                ADD COLUMN preferred_language TEXT NOT NULL DEFAULT 'English'
+                """
+            )
         submission_columns = {
             row["name"]
             for row in connection.execute("PRAGMA table_info(assignment_submissions)")
@@ -670,5 +677,42 @@ def initialize_database() -> None:
             );
             CREATE INDEX IF NOT EXISTS teacher_alerts_teacher_idx
                 ON teacher_alerts(teacher_id, status, classroom_id);
+
+            CREATE TABLE IF NOT EXISTS quiz_question_localizations (
+                question_id TEXT NOT NULL REFERENCES classroom_quiz_questions(id) ON DELETE CASCADE,
+                language TEXT NOT NULL,
+                source_hash TEXT NOT NULL,
+                localized_question TEXT NOT NULL,
+                localized_options_json TEXT NOT NULL DEFAULT '[]',
+                localized_concept TEXT NOT NULL DEFAULT '',
+                localized_quiz_title TEXT NOT NULL DEFAULT '',
+                localized_quiz_topic TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (question_id, language)
+            );
             """
         )
+        quiz_attempt_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(classroom_quiz_attempts)")
+        }
+        if "language" not in quiz_attempt_columns:
+            connection.execute(
+                "ALTER TABLE classroom_quiz_attempts ADD COLUMN language TEXT NOT NULL DEFAULT 'English'"
+            )
+
+        remediation_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(classroom_remediation_sessions)")
+        }
+        remediation_migrations = {
+            "language": "TEXT NOT NULL DEFAULT 'English'",
+            "learning_gap_explanation": "TEXT NOT NULL DEFAULT ''",
+            "concept_revision_json": "TEXT NOT NULL DEFAULT '[]'",
+            "reassessment_instructions": "TEXT NOT NULL DEFAULT ''",
+        }
+        for column, definition in remediation_migrations.items():
+            if column not in remediation_columns:
+                connection.execute(
+                    f"ALTER TABLE classroom_remediation_sessions ADD COLUMN {column} {definition}"
+                )

@@ -21,16 +21,21 @@ const state = {
   classroomId: null,
   classrooms: [],
   preferences: null,
+  preferredLanguage: "English",
+  activeQuizId: null,
+  tutorSending: false,
   onboardingRevisit: false,
 };
 
 const COMMUNICATION_LANGUAGES = [
-  ["English", "en-IN"], ["Kannada", "kn-IN"], ["Hindi", "hi-IN"], ["Urdu", "ur-IN"],
-  ["Tamil", "ta-IN"], ["Telugu", "te-IN"], ["Malayalam", "ml-IN"], ["Bengali", "bn-IN"],
-  ["Gujarati", "gu-IN"], ["Marathi", "mr-IN"], ["Punjabi", "pa-IN"], ["Odia", "or-IN"],
-  ["Assamese", "as-IN"], ["Konkani", "kok-IN"], ["Tulu", "tcy-IN"], ["Kodava", "kfa-IN"],
-  ["Beary", "byw-IN"], ["Sanskrit", "sa-IN"], ["Spanish", "es-ES"], ["French", "fr-FR"],
-  ["Arabic", "ar-SA"],
+  ["English", "en-IN", "English", "ltr"],
+  ["Kannada", "kn-IN", "Kannada (ಕನ್ನಡ)", "ltr"],
+  ["Hindi", "hi-IN", "Hindi (हिन्दी)", "ltr"],
+  ["Tamil", "ta-IN", "Tamil (தமிழ்)", "ltr"],
+  ["Telugu", "te-IN", "Telugu (తెలుగు)", "ltr"],
+  ["Malayalam", "ml-IN", "Malayalam (മലയാളം)", "ltr"],
+  ["Marathi", "mr-IN", "Marathi (मराठी)", "ltr"],
+  ["Urdu", "ur-IN", "Urdu (اردو)", "rtl"],
 ];
 
 const COMMUNICATION_PRESETS = {
@@ -109,6 +114,7 @@ function showMessage(target, text, kind = "error") {
 
 function populateLanguageOptions() {
   [
+    "student-preferred-language",
     "input-language",
     "output-language",
     "study-language",
@@ -119,16 +125,99 @@ function populateLanguageOptions() {
     const select = byId(id);
     if (!select) return;
     select.replaceChildren();
-    COMMUNICATION_LANGUAGES.forEach(([label]) => select.add(new Option(label, label)));
+    COMMUNICATION_LANGUAGES.forEach(([name, , displayLabel]) => select.add(new Option(displayLabel || name, name)));
   });
 }
 
 function languageName(tag) {
-  return COMMUNICATION_LANGUAGES.find(([, languageTag]) => languageTag === tag)?.[0] || "English";
+  return COMMUNICATION_LANGUAGES.find(([name, languageTag]) => languageTag === tag || name === tag)?.[0] || "English";
 }
 
 function languageTag(name) {
-  return COMMUNICATION_LANGUAGES.find(([label]) => label === name)?.[1] || null;
+  return COMMUNICATION_LANGUAGES.find(([label]) => label === name)?.[1] || "en-IN";
+}
+
+function languageDirection(nameOrTag) {
+  const entry = COMMUNICATION_LANGUAGES.find(([name, tag]) => name === nameOrTag || tag === nameOrTag);
+  return entry?.[3] || "ltr";
+}
+
+function hasUrduScript(text) {
+  return /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text || "");
+}
+
+function getActiveStudentLanguage() {
+  return byId("student-preferred-language")?.value
+    || state.preferredLanguage
+    || "English";
+}
+
+function applyStudentLanguageUI(langValue) {
+  const canonical = languageName(langValue);
+  const tag = languageTag(canonical);
+  const dir = state.user?.role === "student" ? languageDirection(canonical) : "ltr";
+  state.preferredLanguage = canonical;
+  [
+    "student-preferred-language",
+    "study-language",
+    "tutor-language",
+    "output-language",
+  ].forEach((id) => {
+    const el = byId(id);
+    if (el && el.value !== canonical) el.value = canonical;
+  });
+  document.documentElement.lang = tag;
+  document.body.dataset.language = canonical;
+  document.body.dataset.textDir = dir;
+  [
+    "question-area",
+    "diagnostic-area",
+    "student-quiz-runner",
+    "tutor-thread",
+    "tutor-input",
+    "classroom-resource-list",
+  ].forEach((id) => {
+    const el = byId(id);
+    if (el) el.dir = dir;
+  });
+}
+
+async function setStudentPreferredLanguage(langValue, { reloadActiveQuiz = true } = {}) {
+  const canonical = languageName(langValue);
+  applyStudentLanguageUI(canonical);
+  if (!state.user) return;
+  try {
+    const saved = await api("/student/language", {
+      method: "PUT",
+      body: { language: canonical },
+    });
+    applyStudentLanguageUI(saved.preferred_language || canonical);
+    if (state.preferences) {
+      state.preferences.output_language = saved.language_tag || languageTag(canonical);
+    }
+    if (
+      reloadActiveQuiz
+      && state.user?.role === "student"
+      && state.activeQuizId
+      && byId("student-quiz-runner")
+      && !byId("student-quiz-runner").hidden
+      && byId("student-quiz-runner").querySelector("form")
+    ) {
+      await openStudentQuizRunner(state.activeQuizId);
+    }
+  } catch (error) {
+    notify(`Unable to save language preference: ${error.message}`, "error");
+  }
+}
+
+async function loadStudentLanguagePreference() {
+  if (!state.user) return;
+  try {
+    const info = await api("/student/language");
+    applyStudentLanguageUI(info.preferred_language || "English");
+  } catch (error) {
+    applyStudentLanguageUI("English");
+  }
 }
 
 function speechRecognitionConstructor() {
@@ -177,8 +266,7 @@ function applyCommunicationPreferences(preferences) {
   form.elements.caption_size.value = preferences.caption_size;
   form.elements.simple_language.checked = preferences.simple_language;
   form.elements.high_contrast.checked = preferences.high_contrast;
-  byId("study-language").value = languageName(preferences.output_language);
-  byId("tutor-language").value = languageName(preferences.output_language);
+  applyStudentLanguageUI(languageName(preferences.output_language));
   document.body.dataset.captionSize = preferences.caption_size;
   document.body.classList.toggle("high-contrast", preferences.high_contrast);
   updateVoiceInputStatus();
@@ -406,7 +494,11 @@ function setAuthMode(mode) {
 function showSignedOut(message = "", showLogin = false) {
   state.user = null;
   state.preferences = null;
+  state.preferredLanguage = "English";
+  state.activeQuizId = null;
+  state.tutorSending = false;
   state.onboardingRevisit = false;
+  showMessage(byId("tutor-send-error"), "");
   state.sessionId = null;
   state.currentQuestion = null;
   state.isDelayedRecall = false;
@@ -415,6 +507,10 @@ function showSignedOut(message = "", showLogin = false) {
   state.delayedRecalls = [];
   if (byId("question-area")) byId("question-area").hidden = true;
   if (byId("diagnostic-area")) byId("diagnostic-area").hidden = true;
+  if (byId("student-language-control")) byId("student-language-control").hidden = true;
+  document.documentElement.lang = "en";
+  delete document.body.dataset.language;
+  delete document.body.dataset.textDir;
   document.body.classList.remove("high-contrast");
   delete document.body.dataset.captionSize;
   byId("app-screen").hidden = true;
@@ -445,6 +541,8 @@ function showWorkspace() {
     ? "TEACHER WORKSPACE"
     : "YOUR LEARNING SPACE";
   byId("teacher-notice").hidden = state.user.role !== "teacher";
+  const langControl = byId("student-language-control");
+  if (langControl) langControl.hidden = state.user.role !== "student";
   window.LearnMateTeacher?.syncChrome();
   setScreen(state.user.role === "teacher" ? "teacher-overview" : "dashboard");
 }
@@ -505,7 +603,8 @@ function setAIStatus(ai) {
   byId("start-session").disabled = !ai.configured;
   byId("new-conversation").disabled = !ai.configured;
   byId("tutor-input").disabled = !ai.configured;
-  byId("tutor-form").querySelector('button[type="submit"]').disabled = !ai.configured;
+  const tutorSendBtn = byId("tutor-send-button") || byId("tutor-form").querySelector('button[type="submit"]');
+  if (tutorSendBtn) tutorSendBtn.disabled = !ai.configured || state.tutorSending;
   byId("study-language").disabled = !ai.configured;
   byId("tutor-language").disabled = !ai.configured;
   updateVoiceInputStatus();
@@ -1009,6 +1108,7 @@ async function loadWorkspace() {
   try {
     await refreshData();
     await loadCommunicationPreferences();
+    await loadStudentLanguagePreference();
     await loadClassrooms();
     const cb = byId("create-classroom-btn");
     if (cb) cb.hidden = !(state.user && state.user.role === "teacher");
@@ -1771,6 +1871,7 @@ async function loadConversations() {
 
 async function createConversation(event) {
   if (event) event.preventDefault();
+  showMessage(byId("tutor-send-error"), "");
   if (!state.ai?.configured) {
     showMessage(byId("tutor-message"), state.ai?.message || "Configure the AI provider first.");
     return false;
@@ -1858,6 +1959,9 @@ function renderConversationMessages(messages) {
   }
   messages.forEach((message) => {
     const bubble = make("article", `chat-message ${message.role === "student" ? "chat-user" : "chat-assistant"}`);
+    bubble.dir = (hasUrduScript(message.content) || languageDirection(getActiveStudentLanguage()) === "rtl")
+      ? "rtl"
+      : "ltr";
     bubble.append(make("span", "chat-role", message.role === "student" ? "YOU" : "LEARNMATE"));
     bubble.append(make("p", "", message.content));
     if (
@@ -1892,34 +1996,131 @@ function renderConversationMessages(messages) {
   thread.scrollTop = thread.scrollHeight;
 }
 
+function appendTutorLoadingBubbles(messageText, activeLang) {
+  const thread = byId("tutor-thread");
+  if (!thread) return;
+  const empty = thread.querySelector(".empty-state");
+  if (empty) empty.remove();
+  const dir = (hasUrduScript(messageText) || languageDirection(activeLang) === "rtl") ? "rtl" : "ltr";
+
+  const userBubble = make("article", "chat-message chat-user tutor-pending-user");
+  userBubble.dir = dir;
+  userBubble.append(make("span", "chat-role", "YOU"), make("p", "", messageText));
+
+  const loadingBubble = make("article", "chat-message chat-assistant tutor-loading-bubble");
+  loadingBubble.id = "tutor-loading-bubble";
+  loadingBubble.dir = languageDirection(activeLang);
+  loadingBubble.setAttribute("aria-busy", "true");
+  loadingBubble.append(
+    make("span", "chat-role", "LEARNMATE"),
+    make("p", "muted-copy", "Thinking…"),
+  );
+
+  thread.append(userBubble, loadingBubble);
+  thread.scrollTop = thread.scrollHeight;
+}
+
+function removeTutorLoadingBubbles() {
+  const thread = byId("tutor-thread");
+  if (!thread) return;
+  thread.querySelectorAll(".tutor-pending-user, .tutor-loading-bubble").forEach((el) => el.remove());
+}
+
+function showTutorError(text) {
+  showMessage(byId("tutor-message"), text);
+  showMessage(byId("tutor-send-error"), text);
+}
+
+async function ensureActiveTutorConversation() {
+  if (state.conversationId) return true;
+  const mode = byId("tutor-mode")?.value || "general";
+  const sourceValue = byId("tutor-source")?.value || "";
+  if (mode === "material" && !sourceValue) {
+    showTutorError("Choose a personal study material or an authorized classroom resource first.");
+    return false;
+  }
+  const payload = { topic_id: null };
+  if (mode === "material") {
+    const [sourceType, sourceId] = sourceValue.split(":", 2);
+    if (sourceType === "material") payload.material_id = sourceId;
+    if (sourceType === "resource") payload.classroom_resource_id = sourceId;
+  }
+  const conversation = await api("/ai/conversations", { method: "POST", body: payload });
+  state.conversationId = conversation.id;
+  updateTutorModeStatus(conversation.source_type || (mode === "material" ? "study_material" : "general"));
+  return true;
+}
+
 async function sendTutorMessage(event) {
   event.preventDefault();
+  if (state.tutorSending) return;
+
   const form = event.currentTarget;
   const input = byId("tutor-input");
   const message = input.value.trim();
-  if (!message) return;
-  if (!state.conversationId) return showMessage(byId("tutor-message"), "Start a conversation before sending a question.");
-  const button = form.querySelector('button[type="submit"]');
-  button.disabled = true;
-  button.textContent = "Thinking…";
+  const button = byId("tutor-send-button") || form.querySelector('button[type="submit"]');
+
+  showTutorError("");
+  if (!message) {
+    showTutorError("Enter a question before sending.");
+    input.focus();
+    return;
+  }
+  if (!state.ai?.configured) {
+    showTutorError(state.ai?.message || "AI tutoring is unavailable until an AI provider is configured.");
+    return;
+  }
+
+  const activeLang = byId("tutor-language")?.value || getActiveStudentLanguage();
+  state.tutorSending = true;
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Thinking…";
+  }
+  input.readOnly = true;
+
+  let createdConversation = false;
   try {
+    if (!state.conversationId) {
+      const ok = await ensureActiveTutorConversation();
+      if (!ok) return;
+      createdConversation = true;
+    }
+
+    appendTutorLoadingBubbles(message, activeLang);
+
     await api(`/ai/conversations/${encodeURIComponent(state.conversationId)}/messages`, {
       method: "POST",
       body: {
         message,
-        language: byId("tutor-language").value,
+        language: activeLang,
         simple_language: Boolean(state.preferences?.simple_language),
         learning_styles: state.preferences?.learning_styles || ["step_by_step"],
       },
     });
     input.value = "";
-    await loadConversationMessages(state.conversationId);
-    showMessage(byId("tutor-message"), "");
+    removeTutorLoadingBubbles();
+    if (createdConversation) {
+      await loadConversations();
+      if (byId("conversation-select")) byId("conversation-select").value = state.conversationId;
+    } else {
+      await loadConversationMessages(state.conversationId);
+    }
+    showTutorError("");
   } catch (error) {
-    showMessage(byId("tutor-message"), error.message);
+    removeTutorLoadingBubbles();
+    if (createdConversation && state.conversationId) {
+      await loadConversations().catch(() => {});
+    }
+    showTutorError(error.message || "Unable to get a response from the AI Tutor.");
   } finally {
-    button.disabled = !state.ai?.configured;
-    button.innerHTML = 'Send <span aria-hidden="true">↑</span>';
+    state.tutorSending = false;
+    input.readOnly = false;
+    if (button) {
+      button.disabled = !state.ai?.configured;
+      button.innerHTML = 'Send <span aria-hidden="true">↑</span>';
+    }
+    input.focus();
   }
 }
 
@@ -2049,6 +2250,21 @@ byId("delete-subject-button").addEventListener("click", deleteSubject);
 byId("start-session").addEventListener("click", startPractice);
 byId("finish-session").addEventListener("click", () => finishPractice());
 byId("tutor-form").addEventListener("submit", sendTutorMessage);
+byId("tutor-input").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    if (state.tutorSending) return;
+    const form = byId("tutor-form");
+    if (typeof form.requestSubmit === "function") {
+      form.requestSubmit(byId("tutor-send-button") || undefined);
+    } else {
+      form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    }
+  }
+});
+byId("tutor-input").addEventListener("input", () => {
+  showMessage(byId("tutor-send-error"), "");
+});
 byId("tutor-mic").addEventListener("click", startVoiceDictation);
 byId("preferences-form").addEventListener("submit", saveCommunicationPreferences);
 byId("communication-profile").addEventListener("change", (event) => {
@@ -2161,6 +2377,21 @@ document.querySelector(".menu-toggle").addEventListener("click", (event) => {
   event.currentTarget.setAttribute("aria-expanded", String(open));
 });
 
+byId("study-language")?.addEventListener("change", (event) => {
+  if (state.user?.role === "student") {
+    setStudentPreferredLanguage(event.target.value, { reloadActiveQuiz: false });
+  }
+});
+byId("tutor-language")?.addEventListener("change", (event) => {
+  if (state.user?.role === "student") {
+    setStudentPreferredLanguage(event.target.value, { reloadActiveQuiz: false });
+  }
+});
+byId("student-preferred-language")?.addEventListener("change", (event) => {
+  if (state.user?.role === "student") {
+    setStudentPreferredLanguage(event.target.value, { reloadActiveQuiz: true });
+  }
+});
 populateLanguageOptions();
 window.addEventListener("pagehide", () => {
   if (activeRecognition) activeRecognition.stop();
@@ -2220,6 +2451,44 @@ async function loadClassroomDetail(classroomId) {
   }
 }
 
+async function explainClassroomPdfResource(classroomId, resource, explanationContainer, button) {
+  const originalText = button.textContent;
+  button.disabled = true;
+  button.textContent = "Explaining…";
+  try {
+    const lang = getActiveStudentLanguage();
+    const res = await api(
+      `/classrooms/${encodeURIComponent(classroomId)}/resources/${encodeURIComponent(resource.id)}/explain`,
+      {
+        method: "POST",
+        body: { language: lang },
+      },
+    );
+    explanationContainer.replaceChildren();
+    explanationContainer.hidden = false;
+    explanationContainer.dir = res.text_direction || languageDirection(res.language || lang);
+    explanationContainer.append(
+      make("h4", "", `${res.title} (${res.language})`),
+      make("p", "", res.explanation),
+    );
+    if (res.key_concepts?.length) {
+      const ul = document.createElement("ul");
+      res.key_concepts.forEach((c) => ul.append(make("li", "", c)));
+      explanationContainer.append(ul);
+    }
+    if (res.examples?.length) {
+      const exUl = document.createElement("ul");
+      res.examples.forEach((ex) => exUl.append(make("li", "", ex)));
+      explanationContainer.append(exUl);
+    }
+  } catch (error) {
+    showMessage(byId("classroom-detail-message"), error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = originalText;
+  }
+}
+
 async function loadClassroomResources(classroomId) {
   const list = byId("classroom-resource-list");
   list.replaceChildren();
@@ -2232,19 +2501,84 @@ async function loadClassroomResources(classroomId) {
     resources.forEach((resource) => {
       const card = make("article", "history-row");
       const copy = make("span", "row-copy");
-      copy.append(make("b", "", resource.title));
-      if (resource.original_filename) {
-        copy.append(make("small", "", `File: ${resource.original_filename}${resource.size_bytes ? ` · ${formatBytes(resource.size_bytes)}` : ""}`));
+      const isPdf = Boolean(resource.is_pdf)
+        || (resource.media_type || "").toLowerCase().includes("pdf")
+        || (resource.original_filename || "").toLowerCase().endsWith(".pdf");
+      const pdfFileName = resource.original_filename
+        || (resource.title && resource.title.toLowerCase().endsWith(".pdf") ? resource.title : `${resource.title || "document"}.pdf`);
+
+      if (isPdf) {
+        const fileHeader = make("div", "pdf-resource-header");
+        const pdfIcon = make("span", "pdf-file-icon", "PDF");
+        pdfIcon.setAttribute("aria-hidden", "true");
+        const fileMeta = make("div", "pdf-file-meta");
+        fileMeta.append(make("b", "", pdfFileName));
+        if (resource.size_bytes) {
+          fileMeta.append(make("small", "", formatBytes(resource.size_bytes)));
+        }
+        fileHeader.append(pdfIcon, fileMeta);
+        copy.append(fileHeader);
+      } else {
+        copy.append(make("b", "", resource.title));
+        if (resource.original_filename) {
+          copy.append(make("small", "", `File: ${resource.original_filename}${resource.size_bytes ? ` · ${formatBytes(resource.size_bytes)}` : ""}`));
+        }
+        if (resource.content) {
+          copy.append(make("p", "", resource.content));
+        }
       }
-      copy.append(make("p", "", resource.content));
-      card.append(copy);
-      if (resource.resource_type === "file") {
-        const dl = make("a", "button button-small button-secondary", "Download");
-        dl.href = `${API_BASE}/api/classrooms/${encodeURIComponent(classroomId)}/resources/${encodeURIComponent(resource.id)}/download`;
+
+      const actionsRow = make("div", "resource-actions-row");
+      let pdfWrap = null;
+      let explainBox = null;
+      if (resource.resource_type === "file" || isPdf) {
+        const baseUrl = `${API_BASE}/api/classrooms/${encodeURIComponent(classroomId)}/resources/${encodeURIComponent(resource.id)}/download`;
+        const previewUrl = `${baseUrl}?preview=true`;
+        if (isPdf) {
+          const viewBtn = make("button", "button button-small button-primary", "View PDF");
+          viewBtn.type = "button";
+          viewBtn.setAttribute("aria-expanded", "false");
+          pdfWrap = make("div", "pdf-viewer-wrap");
+          pdfWrap.hidden = true;
+          viewBtn.addEventListener("click", () => {
+            const opening = pdfWrap.hidden;
+            pdfWrap.hidden = !opening;
+            viewBtn.setAttribute("aria-expanded", String(opening));
+            viewBtn.textContent = opening ? "Hide PDF" : "View PDF";
+            if (opening && !pdfWrap.querySelector("iframe")) {
+              const frame = document.createElement("iframe");
+              frame.className = "pdf-preview-frame";
+              frame.src = previewUrl;
+              frame.title = pdfFileName;
+              pdfWrap.append(frame);
+            }
+          });
+          const openTab = make("a", "button button-small button-secondary", "Open PDF");
+          openTab.href = previewUrl;
+          openTab.target = "_blank";
+          openTab.rel = "noopener";
+          actionsRow.append(viewBtn, openTab);
+        }
+        const dl = make("a", "button button-small button-secondary", isPdf ? "Download PDF" : "Download");
+        dl.href = baseUrl;
+        if (isPdf) dl.download = pdfFileName;
         dl.target = "_blank";
         dl.rel = "noopener";
-        card.append(dl);
+        actionsRow.append(dl);
       }
+      if (state.user?.role === "student" && isPdf) {
+        explainBox = make("div", "pdf-explanation-box");
+        explainBox.hidden = true;
+        const explainBtn = make("button", "button button-small button-secondary", "Explain in my language");
+        explainBtn.type = "button";
+        explainBtn.disabled = !state.ai?.configured;
+        explainBtn.addEventListener("click", () => explainClassroomPdfResource(classroomId, resource, explainBox, explainBtn));
+        actionsRow.append(explainBtn);
+      }
+      if (actionsRow.children.length) copy.append(actionsRow);
+      if (pdfWrap) copy.append(pdfWrap);
+      if (explainBox) copy.append(explainBox);
+      card.append(copy);
       list.append(card);
     });
   } catch (error) {
@@ -2310,19 +2644,25 @@ async function loadStudentClassroomQuizzes(classroomId) {
 async function openStudentQuizRunner(quizId) {
   const runner = byId("student-quiz-runner");
   if (!runner) return;
+  state.activeQuizId = quizId;
   showMessage(byId("student-quiz-message"), "");
   try {
-    const quiz = await api(`/quizzes/${encodeURIComponent(quizId)}`);
+    const activeLang = getActiveStudentLanguage();
+    const quiz = await api(`/quizzes/${encodeURIComponent(quizId)}?language=${encodeURIComponent(activeLang)}`);
     runner.hidden = false;
+    runner.dir = quiz.text_direction || languageDirection(quiz.language || activeLang);
     runner.replaceChildren();
 
     const header = make("div", "surface-heading compact");
     const info = make("div", "");
     info.append(
-      make("span", "eyebrow", `${quiz.difficulty.toUpperCase()} · PASSING MARK ${quiz.passing_mark}/${quiz.total_questions}`),
+      make("span", "eyebrow", `${quiz.difficulty.toUpperCase()} · PASSING MARK ${quiz.passing_mark}/${quiz.total_questions} · ${quiz.language || activeLang}`),
       make("h3", "", quiz.title),
       make("p", "muted-copy", `Topic: ${quiz.topic}. Provide both your answer and your reasoning.`),
     );
+    if (quiz.localization_fallback && activeLang !== "English") {
+      info.append(make("small", "muted-copy", `Showing original wording because ${activeLang} translation is currently unavailable.`));
+    }
     header.append(info);
     runner.append(header);
 
@@ -2339,7 +2679,7 @@ async function openStudentQuizRunner(quizId) {
           const inp = document.createElement("input");
           inp.type = "radio";
           inp.name = `q_ans_${q.id}`;
-          inp.value = opt;
+          inp.value = q.option_values?.[optIdx] ?? opt;
           inp.required = true;
           lbl.append(inp, make("span", "option-letter", String.fromCharCode(65 + optIdx)), make("span", "", opt));
           box.append(lbl);
@@ -2374,11 +2714,12 @@ async function openStudentQuizRunner(quizId) {
       submitBtn.disabled = true;
       submitBtn.textContent = "Evaluating answers…";
       try {
+        const submitLang = getActiveStudentLanguage();
         const result = await api(`/quizzes/${encodeURIComponent(quiz.id)}/attempt`, {
           method: "POST",
           body: {
             answers,
-            language: byId("study-language")?.value || "English",
+            language: submitLang,
           },
         });
         renderStudentQuizEvaluation(runner, quiz.id, result);
@@ -2401,7 +2742,10 @@ async function openStudentQuizRunner(quizId) {
 
 function renderStudentQuizEvaluation(container, quizId, result) {
   container.replaceChildren();
+  const dir = result.text_direction || languageDirection(result.language || getActiveStudentLanguage());
+  container.dir = dir;
   const summary = make("section", `evaluation ${result.passed ? "evaluation-correct" : "evaluation-review"}`);
+  summary.dir = dir;
   summary.append(
     make("h3", "", `Score: ${result.score_count}/${result.total_questions} (${result.score_percentage}%) · ${result.passed ? "Passed" : "Below Passing Mark"}`),
     make("p", "", result.passed
@@ -2413,9 +2757,22 @@ function renderStudentQuizEvaluation(container, quizId, result) {
     const item = make("div", "student-quiz-question");
     item.append(
       make("b", "", `Q${idx + 1} (${ans.concept}): ${ans.is_correct ? "Correct" : "Needs review"} · ${Math.round(ans.score * 100)}%`),
-      make("p", "", `Feedback: ${ans.feedback}`),
+      make("p", "", ans.feedback),
       make("p", "explanation-copy", ans.simple_explanation),
     );
+    if (ans.reasoning_evaluation) {
+      item.append(make("p", "muted-copy", ans.reasoning_evaluation));
+    }
+    if (ans.example) {
+      item.append(make("p", "muted-copy", ans.example));
+    }
+    if (ans.misconceptions?.length) {
+      const gaps = make("div", "knowledge-gaps");
+      const ul = document.createElement("ul");
+      ans.misconceptions.forEach((m) => ul.append(make("li", "", m)));
+      gaps.append(ul);
+      item.append(gaps);
+    }
     summary.append(item);
   });
 
@@ -2430,7 +2787,7 @@ function renderStudentQuizEvaluation(container, quizId, result) {
           `/quizzes/${encodeURIComponent(quizId)}/attempts/${encodeURIComponent(result.attempt_id)}/improve`,
           {
             method: "POST",
-            body: { language: byId("study-language")?.value || "English" },
+            body: { language: getActiveStudentLanguage() },
           },
         );
         renderStudentRemediationBox(container, quizId, session);
@@ -2453,12 +2810,25 @@ function renderStudentRemediationBox(container, quizId, session) {
   const existing = container.querySelector(".remediation-box");
   if (existing) existing.remove();
   const box = make("section", "remediation-box");
+  box.dir = session.text_direction || languageDirection(session.language || getActiveStudentLanguage());
   const isVoluntary = session.session_mode === "voluntary_improvement";
   box.append(
-    make("span", "eyebrow", isVoluntary ? "VOLUNTARY IMPROVEMENT" : "PERSONALIZED REMEDIATION"),
+    make("span", "eyebrow", `${isVoluntary ? "VOLUNTARY IMPROVEMENT" : "PERSONALIZED REMEDIATION"} · ${session.language || getActiveStudentLanguage()}`),
     make("h3", "", isVoluntary ? "Deepen Your Understanding" : "Let's Strengthen These Concepts"),
-    make("p", "", session.explanation_text),
   );
+  if (session.learning_gap_explanation) {
+    box.append(make("p", "muted-copy", session.learning_gap_explanation));
+  }
+  box.append(make("p", "", session.explanation_text));
+
+  if (session.concept_revision?.length) {
+    const revBox = make("div", "remediation-revision");
+    revBox.append(make("h4", "", "Concept revision"));
+    const ul = document.createElement("ul");
+    session.concept_revision.forEach((pt) => ul.append(make("li", "", pt)));
+    revBox.append(ul);
+    box.append(revBox);
+  }
 
   if (session.material_examples?.length) {
     const exBox = make("div", "evidence-box");
@@ -2475,11 +2845,17 @@ function renderStudentRemediationBox(container, quizId, session) {
       make("span", "eyebrow", `Practice ${idx + 1} · ${pq.concept}`),
       make("b", "", pq.question),
     );
+    if (pq.hint) {
+      qBox.append(make("div", "remediation-hint", `Hint: ${pq.hint}`));
+    }
     if (pq.student_answer) {
       qBox.append(
         make("p", "", `Your answer: ${pq.student_answer} (${pq.is_correct ? "Correct" : "Review"})`),
-        make("p", "", `Feedback: ${pq.feedback || ""}`),
+        make("p", "", pq.feedback || ""),
       );
+      if (pq.simple_explanation) {
+        qBox.append(make("p", "explanation-copy", pq.simple_explanation));
+      }
     } else {
       const form = make("form", "answer-form");
       if (pq.question_type === "mcq" && pq.options?.length) {
@@ -2517,7 +2893,7 @@ function renderStudentRemediationBox(container, quizId, session) {
               question_id: pq.id,
               answer: (fd.get("answer") || "").toString().trim(),
               reasoning: (fd.get("reasoning") || "").toString().trim(),
-              language: byId("study-language")?.value || "English",
+              language: getActiveStudentLanguage(),
             },
           });
           renderStudentRemediationBox(container, quizId, updated);
@@ -2531,6 +2907,10 @@ function renderStudentRemediationBox(container, quizId, session) {
     }
     box.append(qBox);
   });
+
+  if (session.reassessment_instructions) {
+    box.append(make("p", "info-banner", session.reassessment_instructions));
+  }
 
   if (session.status === "completed") {
     const doneBanner = make("div", `evaluation ${session.reassessment_passed ? "evaluation-correct" : "evaluation-review"}`);
@@ -2586,7 +2966,7 @@ function renderStudentRemediationBox(container, quizId, session) {
               answer: (fd.get(`r_ans_${rq.id}`) || "").toString().trim(),
               reasoning: (fd.get(`r_reason_${rq.id}`) || "").toString().trim(),
             })),
-            language: byId("study-language")?.value || "English",
+            language: getActiveStudentLanguage(),
           },
         });
         renderStudentRemediationBox(container, quizId, completed);
@@ -2606,7 +2986,7 @@ function renderStudentRemediationBox(container, quizId, session) {
       try {
         const updated = await api(`/remediation/${encodeURIComponent(session.id)}/reassessment/start`, {
           method: "POST",
-          body: { language: byId("study-language")?.value || "English" },
+          body: { language: getActiveStudentLanguage() },
         });
         renderStudentRemediationBox(container, quizId, updated);
       } catch (err) {
