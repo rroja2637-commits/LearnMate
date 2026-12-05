@@ -1,7 +1,7 @@
 import sys
-sys.path.insert(0, r'c:\LearnMate\backend')
-from ai import generate_json, AIServiceError, AIConfigurationError, AIRateLimitError
-from config import OPENAI_API_KEY, OPENAI_MODEL
+
+from backend.ai import generate_json, AIServiceError, AIConfigurationError, AIRateLimitError
+from backend.config import OPENAI_API_KEY, OPENAI_MODEL
 
 print(f'Key present: {bool(OPENAI_API_KEY)}')
 print(f'Model: {OPENAI_MODEL}')
